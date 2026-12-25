@@ -121,6 +121,22 @@ class EvidenciasRepository {
     }
   }
 
+  Future<EvidenciaModel> actualizarEvidencia(
+    String evidenciaId, {
+    String? titulo,
+    String? descripcion,
+    String? entidadTipo,
+  }) async {
+    final data = await apiClient.patch('/evidencias/$evidenciaId/', {
+      'titulo': titulo?.trim(),
+      'descripcion': descripcion?.trim(),
+      if (entidadTipo != null && entidadTipo.isNotEmpty)
+        'entidad_tipo': entidadTipo,
+    });
+    final map = data['evidencia'] as Map<String, dynamic>? ?? const {};
+    return EvidenciaModel.fromJson(map);
+  }
+
   Future<void> eliminarEvidencia(String evidenciaId) async {
     await apiClient.delete('/evidencias/$evidenciaId/');
   }

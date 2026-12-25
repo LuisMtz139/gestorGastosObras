@@ -104,6 +104,7 @@ class _EvidenciasScreenState extends State<EvidenciasScreen> {
         validatedFiles,
         entidadTipo: result.entidadTipo,
         titulo: result.titulo,
+        descripcion: result.descripcion,
       );
       if (!mounted) return;
       final count = validatedFiles.length;
@@ -122,7 +123,7 @@ class _EvidenciasScreenState extends State<EvidenciasScreen> {
   }
 
   Future<void> _abrirVisor(int initialIndex) async {
-    final deleted = await Navigator.of(context).push<bool>(
+    final changed = await Navigator.of(context).push<bool>(
       MaterialPageRoute<bool>(
         builder: (_) => _EvidenciaViewerScreen(
           evidencias: _evidencias,
@@ -131,8 +132,7 @@ class _EvidenciasScreenState extends State<EvidenciasScreen> {
         ),
       ),
     );
-    if (deleted == true && mounted) {
-      _showSnack('Evidencia eliminada.');
+    if (changed == true && mounted) {
       await _cargarEvidencias();
     }
   }
@@ -448,11 +448,13 @@ class _UploadRequest {
     required this.files,
     required this.entidadTipo,
     this.titulo,
+    this.descripcion,
   });
 
   final List<XFile> files;
   final String entidadTipo;
   final String? titulo;
+  final String? descripcion;
 }
 
 class _SubirEvidenciasSheet extends StatefulWidget {
@@ -470,6 +472,7 @@ class _SubirEvidenciasSheet extends StatefulWidget {
 
 class _SubirEvidenciasSheetState extends State<_SubirEvidenciasSheet> {
   final TextEditingController _tituloCtrl = TextEditingController();
+  final TextEditingController _descripcionCtrl = TextEditingController();
   late String _entidadTipo;
   bool _picking = false;
 
@@ -488,6 +491,7 @@ class _SubirEvidenciasSheetState extends State<_SubirEvidenciasSheet> {
   @override
   void dispose() {
     _tituloCtrl.dispose();
+    _descripcionCtrl.dispose();
     super.dispose();
   }
 
@@ -505,6 +509,7 @@ class _SubirEvidenciasSheetState extends State<_SubirEvidenciasSheet> {
           files: [photo],
           entidadTipo: _entidadTipo,
           titulo: _tituloCtrl.text.trim(),
+          descripcion: _descripcionCtrl.text.trim(),
         ),
       );
     } finally {
@@ -523,6 +528,7 @@ class _SubirEvidenciasSheetState extends State<_SubirEvidenciasSheet> {
           files: images,
           entidadTipo: _entidadTipo,
           titulo: _tituloCtrl.text.trim(),
+          descripcion: _descripcionCtrl.text.trim(),
         ),
       );
     } finally {
@@ -611,6 +617,24 @@ class _SubirEvidenciasSheetState extends State<_SubirEvidenciasSheet> {
             decoration: InputDecoration(
               labelText: 'Título (opcional)',
               hintText: 'Ej. Colado de losa nivel 2',
+              filled: true,
+              fillColor: AppColors.background,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: BorderSide.none,
+              ),
+              contentPadding:
+                  const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+            ),
+          ),
+          const SizedBox(height: 10),
+          TextField(
+            controller: _descripcionCtrl,
+            maxLines: 2,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: InputDecoration(
+              labelText: 'Descripción (opcional)',
+              hintText: 'Ej. Avance del armado de acero en eje B',
               filled: true,
               fillColor: AppColors.background,
               border: OutlineInputBorder(
@@ -902,6 +926,166 @@ class _EvidenciaViewerScreenState extends State<_EvidenciaViewerScreen> {
     super.dispose();
   }
 
+  Future<void> _editarActual() async {
+    final current = _items[_currentIndex];
+    final tituloCtrl = TextEditingController(text: current.titulo ?? '');
+    final descripcionCtrl = TextEditingController(
+      text: current.descripcion ?? '',
+    );
+    String entidad = current.entidadTipo;
+    bool saving = false;
+    String? error;
+
+    final updated = await showModalBottomSheet<EvidenciaModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (sheetCtx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          final bottom = MediaQuery.viewInsetsOf(ctx).bottom;
+          return SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(20, 14, 20, bottom + 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Center(
+                  child: Container(
+                    width: 36,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: AppColors.inputBorder,
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                const Text(
+                  'Editar evidencia',
+                  style: TextStyle(
+                    fontSize: 19,
+                    fontWeight: FontWeight.w700,
+                    color: AppColors.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 14),
+                Row(
+                  children: [
+                    for (final (val, label) in const [
+                      ('obra', 'Obra'),
+                      ('gasto', 'Gasto'),
+                      ('tarea', 'Tarea'),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 8),
+                        child: ChoiceChip(
+                          label: Text(label),
+                          selected: entidad == val,
+                          onSelected: (_) =>
+                              setSheetState(() => entidad = val),
+                          showCheckmark: false,
+                          selectedColor: AppColors.primary,
+                          backgroundColor: AppColors.background,
+                          side: BorderSide.none,
+                          labelStyle: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: entidad == val
+                                ? AppColors.textOnPrimary
+                                : AppColors.textPrimary,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(18),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: tituloCtrl,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Título',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: descripcionCtrl,
+                  maxLines: 3,
+                  textCapitalization: TextCapitalization.sentences,
+                  decoration: const InputDecoration(
+                    labelText: 'Descripción',
+                    hintText: 'Agrega una nota o detalle sobre esta foto...',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                if (error != null) ...[
+                  const SizedBox(height: 10),
+                  Text(error!, style: const TextStyle(color: AppColors.error)),
+                ],
+                const SizedBox(height: 18),
+                ElevatedButton(
+                  onPressed: saving
+                      ? null
+                      : () async {
+                          setSheetState(() {
+                            saving = true;
+                            error = null;
+                          });
+                          try {
+                            final saved =
+                                await widget.repository.actualizarEvidencia(
+                              current.id,
+                              titulo: tituloCtrl.text,
+                              descripcion: descripcionCtrl.text,
+                              entidadTipo: entidad,
+                            );
+                            if (!sheetCtx.mounted) return;
+                            Navigator.of(sheetCtx).pop(saved);
+                          } catch (e) {
+                            setSheetState(() {
+                              saving = false;
+                              error = e.toString();
+                            });
+                          }
+                        },
+                  child: saving
+                      ? const CupertinoActivityIndicator(
+                          color: AppColors.textOnPrimary,
+                        )
+                      : const Text('Guardar cambios'),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    tituloCtrl.dispose();
+    descripcionCtrl.dispose();
+
+    if (updated == null || !mounted) return;
+    setState(() {
+      _anyDeleted = true; // Señal para recargar galería al volver.
+      _items[_currentIndex] = current.copyWith(
+        titulo: updated.titulo,
+        descripcion: updated.descripcion,
+        entidadTipo: updated.entidadTipo,
+      );
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Evidencia actualizada.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   Future<void> _confirmarEliminar() async {
     final current = _items[_currentIndex];
     final confirmed = await showDialog<bool>(
@@ -1000,6 +1184,11 @@ class _EvidenciaViewerScreenState extends State<_EvidenciaViewerScreen> {
             ],
           ),
           actions: [
+            IconButton(
+              tooltip: 'Editar descripción',
+              onPressed: _deleting ? null : _editarActual,
+              icon: const Icon(Icons.edit_outlined),
+            ),
             IconButton(
               tooltip: 'Eliminar',
               onPressed: _deleting ? null : _confirmarEliminar,
@@ -1113,16 +1302,48 @@ class _EvidenciaViewerScreenState extends State<_EvidenciaViewerScreen> {
                       ),
                     ],
                   ),
-                  if (ev.descripcion != null && ev.descripcion!.isNotEmpty) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      ev.descripcion!,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 13.5,
+                  const SizedBox(height: 10),
+                  GestureDetector(
+                    onTap: _editarActual,
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(12),
+                      decoration: BoxDecoration(
+                        color: const Color(0x18FFFFFF),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Expanded(
+                            child: Text(
+                              (ev.descripcion != null &&
+                                      ev.descripcion!.trim().isNotEmpty)
+                                  ? ev.descripcion!
+                                  : 'Sin descripción · toca aquí para agregar una.',
+                              style: TextStyle(
+                                color: (ev.descripcion != null &&
+                                        ev.descripcion!.trim().isNotEmpty)
+                                    ? Colors.white
+                                    : Colors.white54,
+                                fontSize: 13.5,
+                                fontStyle: (ev.descripcion != null &&
+                                        ev.descripcion!.trim().isNotEmpty)
+                                    ? FontStyle.normal
+                                    : FontStyle.italic,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(
+                            Icons.edit_outlined,
+                            size: 16,
+                            color: Colors.white60,
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                   if (ev.creadoEn.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text(

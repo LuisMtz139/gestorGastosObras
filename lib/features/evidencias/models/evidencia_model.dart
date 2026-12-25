@@ -66,6 +66,34 @@ class EvidenciaModel {
     );
   }
 
+  EvidenciaModel copyWith({
+    String? id,
+    String? obraId,
+    String? entidadTipo,
+    String? entidadId,
+    String? titulo,
+    String? descripcion,
+    String? url,
+    String? tipoMime,
+    int? tamanoBytes,
+    int? version,
+    String? creadoEn,
+  }) {
+    return EvidenciaModel(
+      id: id ?? this.id,
+      obraId: obraId ?? this.obraId,
+      entidadTipo: entidadTipo ?? this.entidadTipo,
+      entidadId: entidadId ?? this.entidadId,
+      titulo: titulo ?? this.titulo,
+      descripcion: descripcion ?? this.descripcion,
+      url: url ?? this.url,
+      tipoMime: tipoMime ?? this.tipoMime,
+      tamanoBytes: tamanoBytes ?? this.tamanoBytes,
+      version: version ?? this.version,
+      creadoEn: creadoEn ?? this.creadoEn,
+    );
+  }
+
   static int _toInt(dynamic value, {int fallback = 0}) {
     if (value == null) return fallback;
     if (value is int) return value;

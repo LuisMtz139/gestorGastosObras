@@ -6,6 +6,8 @@ import '../../../../core/security/session_manager.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
 import '../../../auth/presentation/screens/login_screen.dart';
+import '../../../clientes/data/clientes_repository.dart';
+import '../../../clientes/models/cliente_model.dart';
 import '../../../notificaciones/data/notificaciones_repository.dart';
 import '../../../notificaciones/presentation/screens/notificaciones_screen.dart';
 import '../../data/obras_repository.dart';
@@ -1166,11 +1168,15 @@ class _NuevaObraSheet extends StatefulWidget {
 }
 
 class _NuevaObraSheetState extends State<_NuevaObraSheet> {
+  final ClientesRepository _clientesRepo = const ClientesRepository();
   final _nombreCtrl = TextEditingController();
   late final TextEditingController _codigoCtrl;
-  final _clienteCtrl = TextEditingController();
   final _direccionCtrl = TextEditingController();
   final _presupuestoCtrl = TextEditingController();
+
+  List<ClienteModel> _clientes = const [];
+  bool _loadingClientes = true;
+  String? _selectedClienteId;
 
   late DateTime _fechaInicio;
   DateTime? _fechaFinEstimada;
@@ -1184,13 +1190,145 @@ class _NuevaObraSheetState extends State<_NuevaObraSheet> {
     final now = DateTime.now();
     _fechaInicio = DateTime(now.year, now.month, now.day);
     _codigoCtrl = TextEditingController(text: widget.suggestedCode);
+    _cargarClientes();
+  }
+
+  Future<void> _cargarClientes() async {
+    try {
+      final list = await _clientesRepo.obtenerClientes();
+      if (!mounted) return;
+      setState(() {
+        _clientes = list;
+        _loadingClientes = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingClientes = false);
+    }
+  }
+
+  Future<void> _agregarClienteRapido() async {
+    final nombreCtrl = TextEditingController();
+    final empresaCtrl = TextEditingController();
+    final telefonoCtrl = TextEditingController();
+    String? dialogError;
+    bool saving = false;
+
+    final created = await showDialog<ClienteModel>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          backgroundColor: AppColors.surface,
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: const Text(
+            'Nuevo cliente',
+            style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nombreCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Nombre del cliente',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: empresaCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Empresa (opcional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: telefonoCtrl,
+                keyboardType: TextInputType.phone,
+                decoration: const InputDecoration(
+                  labelText: 'Teléfono (opcional)',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              if (dialogError != null) ...[
+                const SizedBox(height: 8),
+                Text(
+                  dialogError!,
+                  style: const TextStyle(color: AppColors.error, fontSize: 12.5),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving ? null : () => Navigator.of(dialogCtx).pop(),
+              child: const Text(
+                'Cancelar',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final nombre = nombreCtrl.text.trim();
+                      if (nombre.isEmpty) {
+                        setDialogState(
+                          () => dialogError = 'Ingresa el nombre del cliente.',
+                        );
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        dialogError = null;
+                      });
+                      try {
+                        final nuevo = await _clientesRepo.crearCliente(
+                          nombre: nombre,
+                          empresa: empresaCtrl.text,
+                          telefono: telefonoCtrl.text,
+                        );
+                        if (!dialogCtx.mounted) return;
+                        Navigator.of(dialogCtx).pop(nuevo);
+                      } catch (e) {
+                        setDialogState(() {
+                          saving = false;
+                          dialogError = e.toString();
+                        });
+                      }
+                    },
+              style: ElevatedButton.styleFrom(
+                backgroundColor: AppColors.primary,
+                foregroundColor: AppColors.textOnPrimary,
+                minimumSize: const Size(0, 40),
+              ),
+              child: saving
+                  ? const CupertinoActivityIndicator(
+                      color: AppColors.textOnPrimary,
+                    )
+                  : const Text('Guardar'),
+            ),
+          ],
+        ),
+      ),
+    );
+    nombreCtrl.dispose();
+    empresaCtrl.dispose();
+    telefonoCtrl.dispose();
+
+    if (created == null || !mounted) return;
+    setState(() {
+      _clientes = [..._clientes, created]
+        ..sort((a, b) => a.nombre.compareTo(b.nombre));
+      _selectedClienteId = created.id;
+    });
   }
 
   @override
   void dispose() {
     _nombreCtrl.dispose();
     _codigoCtrl.dispose();
-    _clienteCtrl.dispose();
     _direccionCtrl.dispose();
     _presupuestoCtrl.dispose();
     super.dispose();
@@ -1292,10 +1430,20 @@ class _NuevaObraSheetState extends State<_NuevaObraSheet> {
       _error = null;
     });
     try {
+      ClienteModel? selectedCliente;
+      if (_selectedClienteId != null) {
+        for (final c in _clientes) {
+          if (c.id == _selectedClienteId) {
+            selectedCliente = c;
+            break;
+          }
+        }
+      }
       final created = await widget.repository.crearObra(
         nombre: nombre,
         codigoObra: codigo,
-        cliente: _clienteCtrl.text,
+        cliente: selectedCliente?.nombre,
+        clienteId: selectedCliente?.id,
         direccion: _direccionCtrl.text,
         presupuestoAsignado: presupuesto,
         fechaInicio: _formatIsoDate(_fechaInicio),
@@ -1378,12 +1526,53 @@ class _NuevaObraSheetState extends State<_NuevaObraSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _clienteCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Cliente (opcional)',
-              border: OutlineInputBorder(),
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String?>(
+                  initialValue: _selectedClienteId,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: _loadingClientes
+                        ? 'Cargando clientes...'
+                        : 'Cliente (opcional)',
+                    border: const OutlineInputBorder(),
+                  ),
+                  items: [
+                    const DropdownMenuItem<String?>(
+                      value: null,
+                      child: Text('Sin cliente asignado'),
+                    ),
+                    for (final c in _clientes)
+                      DropdownMenuItem<String?>(
+                        value: c.id,
+                        child: Text(
+                          c.nombre,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: _loadingClientes
+                      ? null
+                      : (v) => setState(() => _selectedClienteId = v),
+                ),
+              ),
+              const SizedBox(width: 8),
+              IconButton.filled(
+                tooltip: 'Agregar nuevo cliente',
+                onPressed: _agregarClienteRapido,
+                style: IconButton.styleFrom(
+                  backgroundColor: AppColors.primary,
+                  foregroundColor: AppColors.textOnPrimary,
+                  minimumSize: const Size(48, 52),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                ),
+                icon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+              ),
+            ],
           ),
           const SizedBox(height: 12),
           TextField(

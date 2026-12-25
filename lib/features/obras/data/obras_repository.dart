@@ -136,6 +136,7 @@ class ObrasRepository {
     required String nombre,
     required String codigoObra,
     String? cliente,
+    String? clienteId,
     String? direccion,
     double presupuestoAsignado = 0,
     required String fechaInicio,
@@ -144,6 +145,8 @@ class ObrasRepository {
   }) async {
     final cleanCliente =
         cliente?.trim().isEmpty == true ? null : cliente?.trim();
+    final cleanClienteId =
+        clienteId?.trim().isEmpty == true ? null : clienteId?.trim();
     final cleanDireccion =
         direccion?.trim().isEmpty == true ? null : direccion?.trim();
     final cleanFin =
@@ -153,6 +156,7 @@ class ObrasRepository {
       'nombre': nombre.trim(),
       'codigo_obra': codigoObra.trim(),
       'cliente': cleanCliente,
+      'cliente_id': cleanClienteId,
       'direccion': cleanDireccion,
       'presupuesto_asignado': presupuestoAsignado,
       'fecha_inicio': fechaInicio,
