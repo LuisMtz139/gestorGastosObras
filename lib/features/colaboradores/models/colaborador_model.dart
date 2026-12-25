@@ -10,6 +10,7 @@ class ColaboradorModel {
     this.puedeVerPlanos = false,
     this.puedeVerReportes = false,
     this.activo = true,
+    this.obrasActivas = 0,
   });
 
   final String id;
@@ -22,6 +23,7 @@ class ColaboradorModel {
   final bool puedeVerPlanos;
   final bool puedeVerReportes;
   final bool activo;
+  final int obrasActivas;
 
   String get iniciales {
     final parts = nombre
@@ -76,7 +78,15 @@ class ColaboradorModel {
         defaultValue: false,
       ),
       activo: _toBool(json['activo'], defaultValue: true),
+      obrasActivas: _toInt(json['obras_activas']),
     );
+  }
+
+  static int _toInt(dynamic value) {
+    if (value == null) return 0;
+    if (value is int) return value;
+    if (value is num) return value.round();
+    return int.tryParse(value.toString()) ?? 0;
   }
 
   static bool _toBool(dynamic value, {required bool defaultValue}) {

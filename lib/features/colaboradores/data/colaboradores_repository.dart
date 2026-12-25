@@ -15,6 +15,15 @@ class ColaboradoresRepository {
         .toList();
   }
 
+  Future<List<ColaboradorModel>> obtenerTodosColaboradores() async {
+    final data = await apiClient.get('/colaboradores/');
+    final raw = data['colaboradores'] as List<dynamic>? ?? const [];
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(ColaboradorModel.fromJson)
+        .toList();
+  }
+
   Future<InvitacionResultado> invitarColaborador({
     required String obraId,
     required String nombre,
@@ -30,7 +39,8 @@ class ColaboradoresRepository {
       'nombre': nombre.trim(),
       if (correo.trim().isNotEmpty) 'email': correo.trim(),
       'telefono': telefono.trim(),
-      'password_temporal': passwordTemporal,
+      if (passwordTemporal.trim().isNotEmpty)
+        'password_temporal': passwordTemporal,
       'puede_registrar_gastos': puedeRegistrarGastos,
       'puede_subir_imagenes': puedeSubirEvidencias,
       'puede_gestionar_planos': puedeVerPlanos,

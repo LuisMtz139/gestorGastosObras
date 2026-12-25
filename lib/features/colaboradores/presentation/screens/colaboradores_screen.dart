@@ -463,6 +463,47 @@ class _InvitarColaboradorSheetState extends State<_InvitarColaboradorSheet> {
   bool _submitting = false;
   String? _error;
 
+  List<ColaboradorModel> _anteriores = const [];
+  ColaboradorModel? _selectedExisting;
+  bool _loadingAnteriores = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _cargarAnteriores();
+  }
+
+  Future<void> _cargarAnteriores() async {
+    try {
+      final list = await widget.repository.obtenerTodosColaboradores();
+      if (!mounted) return;
+      setState(() {
+        _anteriores = list;
+        _loadingAnteriores = false;
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingAnteriores = false);
+    }
+  }
+
+  void _seleccionarAnterior(ColaboradorModel c) {
+    setState(() {
+      if (_selectedExisting?.id == c.id) {
+        _selectedExisting = null;
+        _nombreCtrl.clear();
+        _correoCtrl.clear();
+        _telefonoCtrl.clear();
+        return;
+      }
+      _selectedExisting = c;
+      _nombreCtrl.text = c.nombre;
+      _correoCtrl.text = c.correo;
+      _telefonoCtrl.text = c.telefono ?? '';
+      _passwordCtrl.clear();
+      _error = null;
+    });
+  }
+
   @override
   void dispose() {
     _nombreCtrl.dispose();
@@ -533,6 +574,119 @@ class _InvitarColaboradorSheetState extends State<_InvitarColaboradorSheet> {
                   letterSpacing: -0.3,
                 ),
               ),
+              if (!_loadingAnteriores && _anteriores.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                const Text(
+                  'Colaboradores anteriores (toca para re-invitar)',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.textSecondary,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SizedBox(
+                  height: 52,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: _anteriores.length,
+                    separatorBuilder: (_, _) => const SizedBox(width: 8),
+                    itemBuilder: (context, idx) {
+                      final c = _anteriores[idx];
+                      final isSelected = _selectedExisting?.id == c.id;
+                      final dotColor = c.activo
+                          ? AppColors.success
+                          : const Color(0xFFD97706);
+                      return InkWell(
+                        onTap: () => _seleccionarAnterior(c),
+                        borderRadius: BorderRadius.circular(14),
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 6,
+                          ),
+                          decoration: BoxDecoration(
+                            color: isSelected
+                                ? AppColors.primary
+                                : AppColors.background,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(
+                              color: isSelected
+                                  ? AppColors.primary
+                                  : const Color(0xFFE0E0E8),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: BoxDecoration(
+                                  color: dotColor,
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Text(
+                                    c.nombre,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isSelected
+                                          ? AppColors.textOnPrimary
+                                          : AppColors.textPrimary,
+                                    ),
+                                  ),
+                                  Text(
+                                    c.activo
+                                        ? '${c.telefono ?? c.correo} · Activo'
+                                        : '${c.telefono ?? c.correo} · Suspendido',
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: isSelected
+                                          ? const Color(0xFFD1D1D6)
+                                          : AppColors.textSecondary,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                if (_selectedExisting != null &&
+                    !_selectedExisting!.activo) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 8,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFFFBEB),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: const Color(0xFFFDE68A)),
+                    ),
+                    child: const Text(
+                      'Este colaborador estaba suspendido y se reactivará automáticamente al asignarlo.',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                        color: Color(0xFF92400E),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
               const SizedBox(height: 16),
               TextFormField(
                 controller: _nombreCtrl,
@@ -571,7 +725,11 @@ class _InvitarColaboradorSheetState extends State<_InvitarColaboradorSheet> {
               TextFormField(
                 controller: _passwordCtrl,
                 obscureText: _obscurePassword,
-                decoration: _inputDecoration('Contraseña de acceso').copyWith(
+                decoration: _inputDecoration(
+                  _selectedExisting != null
+                      ? 'Contraseña (opcional, ya tiene cuenta)'
+                      : 'Contraseña de acceso',
+                ).copyWith(
                   suffixIcon: IconButton(
                     icon: Icon(
                       _obscurePassword
@@ -584,6 +742,9 @@ class _InvitarColaboradorSheetState extends State<_InvitarColaboradorSheet> {
                   ),
                 ),
                 validator: (v) {
+                  if (_selectedExisting != null && (v == null || v.isEmpty)) {
+                    return null;
+                  }
                   if (v == null || v.length < 6) {
                     return 'La contraseña debe tener al menos 6 caracteres';
                   }
