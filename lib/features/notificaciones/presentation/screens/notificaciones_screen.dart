@@ -44,6 +44,7 @@ class _NotificacionesScreenState extends State<NotificacionesScreen> {
 
   Future<void> _marcarLeida(NotificacionModel notif) async {
     if (notif.leida) return;
+    final previous = _notificaciones;
     setState(() {
       _notificaciones = _notificaciones
           .map((n) => n.id == notif.id ? n.copyWith(leida: true) : n)
@@ -51,13 +52,21 @@ class _NotificacionesScreenState extends State<NotificacionesScreen> {
     });
     try {
       await _repository.marcarLeida(notif.id);
-    } catch (_) {
-      // Mantenemos UX fluida; al recargar reflejará estado del servidor.
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _notificaciones = previous);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('No se pudo marcar como leída: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
     }
   }
 
   Future<void> _marcarTodasLeidas() async {
     if (_notificaciones.every((n) => n.leida)) return;
+    final previous = _notificaciones;
     setState(() {
       _notificaciones =
           _notificaciones.map((n) => n.copyWith(leida: true)).toList();
@@ -66,6 +75,7 @@ class _NotificacionesScreenState extends State<NotificacionesScreen> {
       await _repository.marcarTodasLeidas();
     } catch (e) {
       if (!mounted) return;
+      setState(() => _notificaciones = previous);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('No se pudo actualizar: $e'),

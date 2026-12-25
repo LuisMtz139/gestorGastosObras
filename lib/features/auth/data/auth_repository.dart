@@ -18,12 +18,12 @@ class AuthRepository {
     final usuario = UsuarioModel.fromJson(userMap);
 
     if (token.isNotEmpty) {
-      SessionManager.instance.setSession(token: token, usuario: usuario);
+      await SessionManager.instance.setSession(token: token, usuario: usuario);
     }
     return usuario;
   }
 
-  void logout() {
-    SessionManager.instance.clear();
+  Future<void> logout() async {
+    await SessionManager.instance.clear();
   }
 }

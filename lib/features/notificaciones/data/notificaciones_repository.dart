@@ -16,7 +16,7 @@ class NotificacionesRepository {
   }
 
   Future<void> marcarLeida(String id) async {
-    await apiClient.post('/notificaciones/$id/leer/', const {});
+    await apiClient.patch('/notificaciones/$id/leer/', const {});
   }
 
   Future<void> marcarTodasLeidas() async {

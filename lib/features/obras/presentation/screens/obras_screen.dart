@@ -1,6 +1,7 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 
+import '../../../../core/network/api_client.dart';
 import '../../../../core/security/session_manager.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/formatters.dart';
@@ -58,14 +59,19 @@ class _ObrasScreenState extends State<ObrasScreen> {
       setState(() => _obras = obras);
     } catch (e) {
       if (!mounted) return;
+      if (e is ApiException && e.statusCode == 401) {
+        await _logout();
+        return;
+      }
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
     }
   }
 
-  void _logout() {
-    SessionManager.instance.clear();
+  Future<void> _logout() async {
+    await SessionManager.instance.clear();
+    if (!mounted) return;
     Navigator.of(context).pushReplacementNamed(LoginScreen.routeName);
   }
 
