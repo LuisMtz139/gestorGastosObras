@@ -103,14 +103,20 @@ class _PlanosScreenState extends State<PlanosScreen> {
         throw Exception('HTTP ${response.statusCode}');
       }
 
-      final dir = await getApplicationDocumentsDirectory();
+      // Usar directorio soportado por FileProvider (<external-files-path> o <cache-path>).
+      final Directory dir = Platform.isAndroid
+          ? ((await getExternalStorageDirectory()) ??
+              await getTemporaryDirectory())
+          : await getApplicationDocumentsDirectory();
       final planosDir = Directory('${dir.path}${Platform.pathSeparator}planos');
       if (!await planosDir.exists()) {
         await planosDir.create(recursive: true);
       }
 
       final uriPath = Uri.tryParse(resolvedUrl)?.path ?? '';
-      final ext = uriPath.contains('.') ? '.${uriPath.split('.').last}' : '.pdf';
+      final ext = uriPath.contains('.')
+          ? '.${uriPath.split('.').last.toLowerCase()}'
+          : (plano.isImage ? '.jpg' : '.pdf');
       final safeCode =
           plano.codigoPlano.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
       final file = File(
@@ -142,6 +148,16 @@ class _PlanosScreenState extends State<PlanosScreen> {
     }
   }
 
+  Future<String?> _asegurarArchivoLocal(PlanoModel plano) async {
+    var path = _planosLocales[plano.id];
+    final invalidOldPath = path != null && path.contains('/app_flutter/');
+    if (path == null || invalidOldPath || !await File(path).exists()) {
+      await _descargarPlano(plano);
+      path = _planosLocales[plano.id];
+    }
+    return path;
+  }
+
   void _abrirDetallePlano(PlanoModel plano) {
     showModalBottomSheet<void>(
       context: context,
@@ -153,13 +169,25 @@ class _PlanosScreenState extends State<PlanosScreen> {
       builder: (_) => _PlanoDetailSheet(
         plano: plano,
         localPath: _planosLocales[plano.id],
-        onDownloadAndOpen: () async {
-          if (_planosLocales[plano.id] == null) {
-            await _descargarPlano(plano);
-          }
-          final path = _planosLocales[plano.id];
+        onOpenInApp: () async {
+          final path = await _asegurarArchivoLocal(plano);
           if (path != null && mounted) {
-            final mime = plano.isImage ? 'image/*' : 'application/pdf';
+            final mime = _mimeTypeForPlano(plano, path);
+            await Navigator.of(context).push(
+              MaterialPageRoute<void>(
+                builder: (_) => _InAppPlanoViewerScreen(
+                  plano: plano,
+                  filePath: path,
+                  mimeType: mime,
+                ),
+              ),
+            );
+          }
+        },
+        onDownloadAndOpen: () async {
+          final path = await _asegurarArchivoLocal(plano);
+          if (path != null && mounted) {
+            final mime = _mimeTypeForPlano(plano, path);
             await abrirArchivoExterno(
               context,
               filePath: path,
@@ -567,11 +595,13 @@ class _PlanoDetailSheet extends StatelessWidget {
   const _PlanoDetailSheet({
     required this.plano,
     this.localPath,
+    this.onOpenInApp,
     this.onDownloadAndOpen,
   });
 
   final PlanoModel plano;
   final String? localPath;
+  final Future<void> Function()? onOpenInApp;
   final Future<void> Function()? onDownloadAndOpen;
 
   @override
@@ -745,22 +775,41 @@ class _PlanoDetailSheet extends StatelessWidget {
               ),
             ),
           ],
-          if (onDownloadAndOpen != null) ...[
+          if (onOpenInApp != null || onDownloadAndOpen != null) ...[
             const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              child: ElevatedButton.icon(
-                onPressed: () {
-                  Navigator.of(context).pop();
-                  onDownloadAndOpen!();
-                },
-                icon: const Icon(Icons.open_in_new_rounded, size: 18),
-                label: Text(
-                  localPath != null
-                      ? 'Abrir plano con lector'
-                      : 'Descargar y abrir plano',
-                ),
-              ),
+            Row(
+              children: [
+                if (onOpenInApp != null)
+                  Expanded(
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onOpenInApp!();
+                      },
+                      icon: const Icon(Icons.visibility_outlined, size: 18),
+                      label: const Text('Ver en la app'),
+                    ),
+                  ),
+                if (onOpenInApp != null && onDownloadAndOpen != null)
+                  const SizedBox(width: 10),
+                if (onDownloadAndOpen != null)
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () {
+                        Navigator.of(context).pop();
+                        onDownloadAndOpen!();
+                      },
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size(0, 50),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                      icon: const Icon(Icons.open_in_new_rounded, size: 17),
+                      label: const Text('Lector externo'),
+                    ),
+                  ),
+              ],
             ),
           ],
         ],
@@ -948,7 +997,94 @@ class _SubirPlanoSheetState extends State<_SubirPlanoSheet> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                if (_selectedFileName != null) ...[
+                if (_selectedFile != null && _selectedFileName != null) ...[
+                  if (_isLocalImage(_selectedFileName!)) ...[
+                    GestureDetector(
+                      onTap: () {
+                        showDialog<void>(
+                          context: context,
+                          builder: (ctx) => Dialog(
+                            backgroundColor: Colors.black,
+                            insetPadding: const EdgeInsets.all(12),
+                            child: Stack(
+                              children: [
+                                InteractiveViewer(
+                                  minScale: 0.8,
+                                  maxScale: 4.5,
+                                  child: Image.file(
+                                    _selectedFile!,
+                                    fit: BoxFit.contain,
+                                  ),
+                                ),
+                                Positioned(
+                                  top: 6,
+                                  right: 6,
+                                  child: IconButton(
+                                    icon: const Icon(
+                                      Icons.close_rounded,
+                                      color: Colors.white,
+                                    ),
+                                    onPressed: () => Navigator.of(ctx).pop(),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        );
+                      },
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(12),
+                        child: Container(
+                          height: 150,
+                          width: double.infinity,
+                          color: Colors.black,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.file(
+                                _selectedFile!,
+                                fit: BoxFit.cover,
+                              ),
+                              Positioned(
+                                right: 8,
+                                bottom: 8,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
+                                    vertical: 4,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xAA000000),
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  child: const Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.zoom_in_rounded,
+                                        size: 14,
+                                        color: Colors.white,
+                                      ),
+                                      SizedBox(width: 4),
+                                      Text(
+                                        'Ver',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Row(
                     children: [
                       const Icon(
@@ -1089,6 +1225,312 @@ class _SubirPlanoSheetState extends State<_SubirPlanoSheet> {
                 : const Text('Subir plano'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+
+bool _isLocalImage(String name) {
+  final lower = name.toLowerCase();
+  return lower.endsWith('.jpg') ||
+      lower.endsWith('.jpeg') ||
+      lower.endsWith('.png') ||
+      lower.endsWith('.webp') ||
+      lower.endsWith('.heic') ||
+      lower.endsWith('.heif') ||
+      lower.endsWith('.gif') ||
+      lower.endsWith('.bmp');
+}
+
+String _mimeTypeForPlano(PlanoModel plano, String filePath) {
+  final lower = filePath.toLowerCase();
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.heic') || lower.endsWith('.heif')) return 'image/heic';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  if (lower.endsWith('.bmp')) return 'image/bmp';
+  if (lower.endsWith('.dwg')) return 'application/acad';
+  if (lower.endsWith('.dxf')) return 'application/dxf';
+  if (plano.tipoMime.isNotEmpty) return plano.tipoMime;
+  return '*/*';
+}
+
+
+/// Visor nativo dentro de la app para planos en PDF (vía PdfRenderer) e imágenes.
+class _InAppPlanoViewerScreen extends StatefulWidget {
+  const _InAppPlanoViewerScreen({
+    required this.plano,
+    required this.filePath,
+    required this.mimeType,
+  });
+
+  final PlanoModel plano;
+  final String filePath;
+  final String mimeType;
+
+  @override
+  State<_InAppPlanoViewerScreen> createState() =>
+      _InAppPlanoViewerScreenState();
+}
+
+class _InAppPlanoViewerScreenState extends State<_InAppPlanoViewerScreen> {
+  bool _loading = true;
+  String? _error;
+  int _pageCount = 0;
+  int _currentPage = 0;
+  Uint8List? _pdfPageBytes;
+
+  bool get _isPdf =>
+      widget.filePath.toLowerCase().endsWith('.pdf') ||
+      widget.mimeType.toLowerCase() == 'application/pdf';
+
+  bool get _isImage =>
+      widget.mimeType.toLowerCase().startsWith('image/') ||
+      _isLocalImage(widget.filePath);
+
+  @override
+  void initState() {
+    super.initState();
+    if (_isPdf) {
+      _initPdf();
+    } else {
+      _loading = false;
+    }
+  }
+
+  Future<void> _initPdf() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final count = await _planosFilesChannel.invokeMethod<int>(
+            'getPdfPageCount',
+            {'path': widget.filePath},
+          ) ??
+          0;
+      if (count <= 0) {
+        throw Exception('El PDF no contiene páginas legibles.');
+      }
+      if (!mounted) return;
+      _pageCount = count;
+      await _loadPdfPage(0);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  Future<void> _loadPdfPage(int index) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final bytes = await _planosFilesChannel.invokeMethod<Uint8List>(
+        'renderPdfPage',
+        {'path': widget.filePath, 'pageIndex': index},
+      );
+      if (!mounted) return;
+      setState(() {
+        _currentPage = index;
+        _pdfPageBytes = bytes;
+        _loading = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _error = e.toString();
+        _loading = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        elevation: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              widget.plano.titulo,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
+            ),
+            Text(
+              _isPdf && _pageCount > 0
+                  ? 'Página ${_currentPage + 1} de $_pageCount'
+                  : widget.plano.codigoPlano,
+              style: const TextStyle(fontSize: 11.5, color: Colors.white60),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Abrir en lector externo',
+            icon: const Icon(Icons.open_in_new_rounded),
+            onPressed: () => abrirArchivoExterno(
+              context,
+              filePath: widget.filePath,
+              mimeType: widget.mimeType,
+            ),
+          ),
+        ],
+      ),
+      body: Column(
+        children: [
+          Expanded(
+            child: _buildBody(),
+          ),
+          if (_isPdf && _pageCount > 1)
+            Container(
+              color: const Color(0xFF161618),
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 22),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  TextButton.icon(
+                    onPressed: (_currentPage > 0 && !_loading)
+                        ? () => _loadPdfPage(_currentPage - 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_left_rounded),
+                    label: const Text('Anterior'),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  ),
+                  Text(
+                    '${_currentPage + 1} / $_pageCount',
+                    style: const TextStyle(
+                      color: Colors.white70,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: (_currentPage < _pageCount - 1 && !_loading)
+                        ? () => _loadPdfPage(_currentPage + 1)
+                        : null,
+                    icon: const Icon(Icons.chevron_right_rounded),
+                    label: const Text('Siguiente'),
+                    style: TextButton.styleFrom(foregroundColor: Colors.white),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_loading) {
+      return const Center(
+        child: CupertinoActivityIndicator(radius: 14, color: Colors.white),
+      );
+    }
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(
+                Icons.error_outline_rounded,
+                color: Colors.white54,
+                size: 48,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                _error!,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white70),
+              ),
+              const SizedBox(height: 16),
+              ElevatedButton.icon(
+                onPressed: () => abrirArchivoExterno(
+                  context,
+                  filePath: widget.filePath,
+                  mimeType: widget.mimeType,
+                ),
+                style: ElevatedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: Colors.black,
+                ),
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: const Text('Abrir con lector externo'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+    if (_isImage) {
+      return Center(
+        child: InteractiveViewer(
+          minScale: 0.8,
+          maxScale: 5.0,
+          child: Image.file(
+            File(widget.filePath),
+            fit: BoxFit.contain,
+          ),
+        ),
+      );
+    }
+    if (_isPdf && _pdfPageBytes != null) {
+      return Center(
+        child: InteractiveViewer(
+          minScale: 0.8,
+          maxScale: 5.0,
+          child: Image.memory(
+            _pdfPageBytes!,
+            fit: BoxFit.contain,
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(
+              Icons.insert_drive_file_outlined,
+              color: Colors.white54,
+              size: 56,
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Este formato requiere un visor especializado (por ejemplo CAD).',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.white70, fontSize: 14),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: () => abrirArchivoExterno(
+                context,
+                filePath: widget.filePath,
+                mimeType: widget.mimeType,
+              ),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: Colors.white,
+                foregroundColor: Colors.black,
+              ),
+              icon: const Icon(Icons.open_in_new_rounded, size: 18),
+              label: const Text('Abrir con lector externo'),
+            ),
+          ],
+        ),
       ),
     );
   }

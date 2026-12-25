@@ -2,12 +2,17 @@ package com.controlobras.gestor_gastos_obras
 
 import android.app.Activity
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 
@@ -72,6 +77,58 @@ class MainActivity : FlutterActivity() {
                         } catch (e: Exception) {
                             pendingPickResult = null
                             result.error("PICK_ERROR", e.localizedMessage ?: "No se pudo abrir el selector.", null)
+                        }
+                    }
+
+                    "getPdfPageCount" -> {
+                        val path = call.argument<String>("path")
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_PATH", "Ruta vacía.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val file = File(path)
+                            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                                PdfRenderer(pfd).use { renderer ->
+                                    result.success(renderer.pageCount)
+                                }
+                            }
+                        } catch (e: Exception) {
+                            result.error("PDF_ERROR", e.localizedMessage ?: "No se pudo leer el PDF.", null)
+                        }
+                    }
+
+                    "renderPdfPage" -> {
+                        val path = call.argument<String>("path")
+                        val pageIndex = call.argument<Int>("pageIndex") ?: 0
+                        if (path.isNullOrBlank()) {
+                            result.error("INVALID_PATH", "Ruta vacía.", null)
+                            return@setMethodCallHandler
+                        }
+                        try {
+                            val file = File(path)
+                            ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+                                PdfRenderer(pfd).use { renderer ->
+                                    if (pageIndex < 0 || pageIndex >= renderer.pageCount) {
+                                        result.error("OUT_OF_RANGE", "Página inválida.", null)
+                                        return@setMethodCallHandler
+                                    }
+                                    renderer.openPage(pageIndex).use { page ->
+                                        val scale = 2.0f
+                                        val width = (page.width * scale).toInt().coerceAtMost(2400)
+                                        val height = (page.height * scale).toInt().coerceAtMost(3200)
+                                        val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                                        bitmap.eraseColor(Color.WHITE)
+                                        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        val stream = ByteArrayOutputStream()
+                                        bitmap.compress(Bitmap.CompressFormat.PNG, 92, stream)
+                                        bitmap.recycle()
+                                        result.success(stream.toByteArray())
+                                    }
+                                }
+                            }
+                        } catch (e: Exception) {
+                            result.error("PDF_RENDER_ERROR", e.localizedMessage ?: "No se pudo renderizar la página.", null)
                         }
                     }
 
