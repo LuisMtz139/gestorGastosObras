@@ -84,6 +84,35 @@ class _ObrasScreenState extends State<ObrasScreen> {
     if (mounted) _cargarObras();
   }
 
+  String _sugerirCodigoObra() {
+    final year = DateTime.now().year;
+    final nextNum = _obras.length + 1;
+    return 'OBR-$year-${nextNum.toString().padLeft(3, '0')}';
+  }
+
+  Future<void> _abrirNuevaObra() async {
+    final created = await showModalBottomSheet<ObraModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _NuevaObraSheet(
+        repository: _repository,
+        suggestedCode: _sugerirCodigoObra(),
+      ),
+    );
+    if (created == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Obra "${created.nombre}" creada.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    await _cargarObras();
+  }
+
   List<ObraModel> get _filteredObras {
     if (_selectedFilter == 'todas') return _obras;
     return _obras.where((o) => o.estatus == _selectedFilter).toList();
@@ -111,6 +140,16 @@ class _ObrasScreenState extends State<ObrasScreen> {
 
     return Scaffold(
       backgroundColor: AppColors.background,
+      floatingActionButton: usuario?.rol == 'admin'
+          ? FloatingActionButton(
+              onPressed: _abrirNuevaObra,
+              tooltip: 'Nueva obra',
+              backgroundColor: AppColors.primary,
+              foregroundColor: AppColors.textOnPrimary,
+              shape: const CircleBorder(),
+              child: const Icon(Icons.add_rounded, size: 28),
+            )
+          : null,
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,
@@ -229,7 +268,7 @@ class _ObrasScreenState extends State<ObrasScreen> {
                     ],
                   )
                 : ListView(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 92),
                     children: [
                       // Tarjeta resumen global mejorada
                       _HeroSummaryCard(
@@ -1012,5 +1051,423 @@ _EstatusMeta _estatusMeta(String raw) {
         bgColor: Color(0xFFF2F4F7),
         icon: Icons.apartment_rounded,
       );
+  }
+}
+
+class _NuevaObraSheet extends StatefulWidget {
+  const _NuevaObraSheet({
+    required this.repository,
+    required this.suggestedCode,
+  });
+
+  final ObrasRepository repository;
+  final String suggestedCode;
+
+  @override
+  State<_NuevaObraSheet> createState() => _NuevaObraSheetState();
+}
+
+class _NuevaObraSheetState extends State<_NuevaObraSheet> {
+  final _nombreCtrl = TextEditingController();
+  late final TextEditingController _codigoCtrl;
+  final _clienteCtrl = TextEditingController();
+  final _direccionCtrl = TextEditingController();
+  final _presupuestoCtrl = TextEditingController();
+
+  late DateTime _fechaInicio;
+  DateTime? _fechaFinEstimada;
+  String _estatus = 'planificacion';
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    final now = DateTime.now();
+    _fechaInicio = DateTime(now.year, now.month, now.day);
+    _codigoCtrl = TextEditingController(text: widget.suggestedCode);
+  }
+
+  @override
+  void dispose() {
+    _nombreCtrl.dispose();
+    _codigoCtrl.dispose();
+    _clienteCtrl.dispose();
+    _direccionCtrl.dispose();
+    _presupuestoCtrl.dispose();
+    super.dispose();
+  }
+
+  String _formatIsoDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  String _formatDisplayDate(DateTime date) {
+    const months = [
+      'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+      'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+    ];
+    final d = date.day.toString().padLeft(2, '0');
+    return '$d ${months[date.month - 1]} ${date.year}';
+  }
+
+  Future<void> _pickFechaInicio() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _fechaInicio,
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 5),
+      helpText: 'Fecha de inicio',
+      cancelText: 'Cancelar',
+      confirmText: 'Aceptar',
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.primary,
+            onPrimary: AppColors.textOnPrimary,
+            surface: AppColors.surface,
+            onSurface: AppColors.textPrimary,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _fechaInicio = picked;
+      if (_fechaFinEstimada != null && _fechaFinEstimada!.isBefore(picked)) {
+        _fechaFinEstimada = null;
+      }
+    });
+  }
+
+  Future<void> _pickFechaFin() async {
+    final now = DateTime.now();
+    final initial = _fechaFinEstimada != null &&
+            !_fechaFinEstimada!.isBefore(_fechaInicio)
+        ? _fechaFinEstimada!
+        : _fechaInicio.add(const Duration(days: 90));
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: _fechaInicio,
+      lastDate: DateTime(now.year + 10),
+      helpText: 'Fecha fin estimada (opcional)',
+      cancelText: 'Cancelar',
+      confirmText: 'Aceptar',
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.primary,
+            onPrimary: AppColors.textOnPrimary,
+            surface: AppColors.surface,
+            onSurface: AppColors.textPrimary,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _fechaFinEstimada = picked);
+  }
+
+  Future<void> _guardar() async {
+    final nombre = _nombreCtrl.text.trim();
+    final codigo = _codigoCtrl.text.trim();
+    if (nombre.isEmpty || codigo.isEmpty) {
+      setState(() => _error = 'Ingresa el nombre y el código de la obra.');
+      return;
+    }
+    final rawPres = _presupuestoCtrl.text.trim().replaceAll(',', '');
+    final presupuesto = rawPres.isEmpty ? 0.0 : double.tryParse(rawPres);
+    if (presupuesto == null || presupuesto < 0) {
+      setState(() => _error = 'Ingresa un presupuesto válido.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final created = await widget.repository.crearObra(
+        nombre: nombre,
+        codigoObra: codigo,
+        cliente: _clienteCtrl.text,
+        direccion: _direccionCtrl.text,
+        presupuestoAsignado: presupuesto,
+        fechaInicio: _formatIsoDate(_fechaInicio),
+        fechaFinEstimada: _fechaFinEstimada != null
+            ? _formatIsoDate(_fechaFinEstimada!)
+            : null,
+        estatus: _estatus,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(created);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottom + 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 38,
+              height: 4,
+              decoration: BoxDecoration(
+                color: const Color(0xFFDADADE),
+                borderRadius: BorderRadius.circular(4),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Nueva obra',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 16),
+          TextField(
+            controller: _nombreCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Nombre de la obra',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _codigoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Código',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _presupuestoCtrl,
+                  keyboardType:
+                      const TextInputType.numberWithOptions(decimal: true),
+                  decoration: const InputDecoration(
+                    labelText: 'Presupuesto (MXN)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _clienteCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Cliente (opcional)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _direccionCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Dirección / ubicación (opcional)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _estatus,
+            decoration: const InputDecoration(
+              labelText: 'Estatus inicial',
+              border: OutlineInputBorder(),
+            ),
+            items: const [
+              DropdownMenuItem(
+                value: 'planificacion',
+                child: Text('Planificación'),
+              ),
+              DropdownMenuItem(
+                value: 'en_proceso',
+                child: Text('En proceso'),
+              ),
+              DropdownMenuItem(
+                value: 'pausada',
+                child: Text('Pausada'),
+              ),
+              DropdownMenuItem(
+                value: 'finalizada',
+                child: Text('Finalizada'),
+              ),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _estatus = v);
+            },
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE0E0E8)),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickFechaInicio,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Fecha de inicio',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 14,
+                                color: AppColors.textPrimary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  _formatDisplayDate(_fechaInicio),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 32,
+                  color: const Color(0xFFDADADE),
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickFechaFin,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Fin estimado (opcional)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.event_outlined,
+                                size: 15,
+                                color: AppColors.textPrimary,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  _fechaFinEstimada != null
+                                      ? _formatDisplayDate(_fechaFinEstimada!)
+                                      : 'Opcional',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _fechaFinEstimada != null
+                                        ? AppColors.textPrimary
+                                        : AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              if (_fechaFinEstimada != null)
+                                GestureDetector(
+                                  onTap: () =>
+                                      setState(() => _fechaFinEstimada = null),
+                                  child: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: const TextStyle(color: AppColors.error)),
+          ],
+          const SizedBox(height: 18),
+          ElevatedButton(
+            onPressed: _saving ? null : _guardar,
+            child: _saving
+                ? const CupertinoActivityIndicator(
+                    color: AppColors.textOnPrimary,
+                  )
+                : const Text('Crear obra'),
+          ),
+        ],
+      ),
+    );
   }
 }

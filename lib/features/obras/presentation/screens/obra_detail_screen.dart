@@ -1,5 +1,6 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../../core/security/session_manager.dart';
 import '../../../../core/theme/app_colors.dart';
@@ -125,11 +126,12 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
     );
   }
 
-  Future<void> _abrirFormularioGasto() async {
+  Future<void> _abrirFormularioGasto({GastoModel? initialGasto}) async {
     if (_categorias.isEmpty) {
       _showSnack('No hay categorías disponibles todavía.');
       return;
     }
+    final isEdit = initialGasto != null;
     final synced = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -141,14 +143,19 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
         obraId: widget.obra.id,
         categorias: _categorias,
         repository: _obrasRepo,
+        initialGasto: initialGasto,
       ),
     );
     if (synced == null || !mounted) return;
     if (synced) {
-      _showSnack('Gasto registrado y sincronizado.');
+      _showSnack(
+        isEdit
+            ? 'Gasto actualizado y sincronizado.'
+            : 'Gasto registrado y sincronizado.',
+      );
       await _cargarTodo();
     } else {
-      _showSnack('Sin conexión: gasto guardado en cola local.');
+      _showSnack('Sin conexión: cambio guardado en cola local.');
     }
   }
 
@@ -208,7 +215,8 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
     }
   }
 
-  Future<void> _abrirFormularioTarea() async {
+  Future<void> _abrirFormularioTarea({TareaModel? initialTarea}) async {
+    final isEdit = initialTarea != null;
     final saved = await showModalBottomSheet<TareaModel>(
       context: context,
       isScrollControlled: true,
@@ -219,37 +227,27 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
       builder: (_) => _NuevaTareaSheet(
         obraId: widget.obra.id,
         repository: _tareasRepo,
+        initialTarea: initialTarea,
       ),
     );
     if (saved == null || !mounted) return;
     if (saved.syncStatus == 'synced') {
-      _showSnack('Tarea guardada y sincronizada.');
-      await _cargarTodo();
-    } else {
-      setState(() => _tareas = [saved, ..._tareas]);
-      _showSnack('Sin conexión: tarea guardada en cola local.');
-    }
-  }
-
-  Future<void> _abrirDialogoAvance(TareaModel tarea) async {
-    final updated = await showDialog<TareaModel>(
-      context: context,
-      builder: (_) => _AvanceTareaDialog(
-        tarea: tarea,
-        repository: _tareasRepo,
-      ),
-    );
-    if (updated == null || !mounted) return;
-    if (updated.syncStatus == 'synced') {
-      _showSnack('Avance actualizado (${updated.porcentajeAvance}%).');
+      _showSnack(
+        isEdit
+            ? 'Tarea actualizada y sincronizada.'
+            : 'Tarea guardada y sincronizada.',
+      );
       await _cargarTodo();
     } else {
       setState(() {
-        _tareas = _tareas
-            .map((t) => t.id == updated.id ? updated : t)
-            .toList();
+        if (isEdit) {
+          _tareas =
+              _tareas.map((t) => t.id == saved.id ? saved : t).toList();
+        } else {
+          _tareas = [saved, ..._tareas];
+        }
       });
-      _showSnack('Sin conexión: cambio guardado en cola local.');
+      _showSnack('Sin conexión: tarea guardada en cola local.');
     }
   }
 
@@ -351,6 +349,7 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
                       gastos: _gastos,
                       isAdmin: _isAdmin,
                       onRefresh: _cargarTodo,
+                      onEdit: (g) => _abrirFormularioGasto(initialGasto: g),
                       onApprove: (g) => _cambiarEstatusGasto(g, 'aprobado'),
                       onReject: (g) => _cambiarEstatusGasto(g, 'rechazado'),
                       onDelete: _confirmarEliminarGasto,
@@ -358,15 +357,18 @@ class _ObraDetailScreenState extends State<ObraDetailScreen>
                     _TareasTab(
                       tareas: _tareas,
                       onRefresh: _cargarTodo,
-                      onEditProgress: _abrirDialogoAvance,
+                      onEditProgress: (t) =>
+                          _abrirFormularioTarea(initialTarea: t),
                     ),
                     _ResumenTab(
                       resumen: _resumen,
                       onRefresh: _cargarTodo,
-                      onExportExcel: () => descargarReporteExcel(
+                      onExportExcel: () => mostrarOpcionesExportacion(
                         context,
-                        obraId: widget.obra.id,
-                        codigoObra: widget.obra.codigoObra,
+                        obra: widget.obra,
+                        gastos: _gastos,
+                        resumen: _resumen,
+                        repository: _obrasRepo,
                       ),
                     ),
                   ],
@@ -446,6 +448,7 @@ class _GastosTab extends StatefulWidget {
     required this.gastos,
     required this.isAdmin,
     required this.onRefresh,
+    required this.onEdit,
     required this.onApprove,
     required this.onReject,
     required this.onDelete,
@@ -454,6 +457,7 @@ class _GastosTab extends StatefulWidget {
   final List<GastoModel> gastos;
   final bool isAdmin;
   final Future<void> Function() onRefresh;
+  final ValueChanged<GastoModel> onEdit;
   final ValueChanged<GastoModel> onApprove;
   final ValueChanged<GastoModel> onReject;
   final ValueChanged<GastoModel> onDelete;
@@ -610,139 +614,226 @@ class _GastosTabState extends State<_GastosTab> {
                     itemBuilder: (context, index) {
                       final g = filtered[index];
                       final statusColor = _gastoStatusColor(g.estatusAprobacion);
+                      final statusBg = g.estatusAprobacion == 'aprobado'
+                          ? const Color(0xFFECFDF3)
+                          : g.estatusAprobacion == 'rechazado'
+                              ? const Color(0xFFFEF3F2)
+                              : const Color(0xFFF2F4F7);
+                      final statusIcon = g.estatusAprobacion == 'aprobado'
+                          ? Icons.check_circle_outline_rounded
+                          : g.estatusAprobacion == 'rechazado'
+                              ? Icons.cancel_outlined
+                              : Icons.receipt_outlined;
+
                       return Container(
-                        padding: const EdgeInsets.all(16),
                         decoration: BoxDecoration(
                           color: AppColors.surface,
-                          borderRadius: BorderRadius.circular(16),
+                          borderRadius: BorderRadius.circular(18),
+                          border: Border.all(color: const Color(0xFFEAEAEF)),
+                          boxShadow: const [
+                            BoxShadow(
+                              color: Color(0x09000000),
+                              blurRadius: 10,
+                              offset: Offset(0, 3),
+                            ),
+                          ],
                         ),
+                        clipBehavior: Clip.antiAlias,
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Row(
-                              children: [
-                                Container(
-                                  width: 42,
-                                  height: 42,
-                                  decoration: BoxDecoration(
-                                    color: AppColors.background,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: const Icon(
-                                    Icons.receipt_outlined,
-                                    color: AppColors.textPrimary,
-                                    size: 20,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
+                            Material(
+                              color: Colors.transparent,
+                              child: InkWell(
+                                onTap: () => widget.onEdit(g),
+                                child: Padding(
+                                  padding: const EdgeInsets.all(15),
                                   child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
                                     children: [
-                                      Text(
-                                        g.concepto,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
-                                          fontSize: 14.5,
-                                          color: AppColors.textPrimary,
-                                        ),
+                                      Row(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Container(
+                                            width: 42,
+                                            height: 42,
+                                            decoration: BoxDecoration(
+                                              color: statusBg,
+                                              borderRadius:
+                                                  BorderRadius.circular(13),
+                                            ),
+                                            child: Icon(
+                                              statusIcon,
+                                              color: statusColor,
+                                              size: 21,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 12),
+                                          Expanded(
+                                            child: Column(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  g.concepto,
+                                                  style: const TextStyle(
+                                                    fontWeight: FontWeight.w700,
+                                                    fontSize: 14.5,
+                                                    color: AppColors.textPrimary,
+                                                    letterSpacing: -0.2,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 3),
+                                                Text(
+                                                  '${g.categoriaNombre} · ${g.fechaGasto}',
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    color:
+                                                        AppColors.textSecondary,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.end,
+                                            children: [
+                                              Text(
+                                                formatMoney(g.monto),
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w800,
+                                                  fontSize: 15,
+                                                  color: AppColors.textPrimary,
+                                                  letterSpacing: -0.3,
+                                                ),
+                                              ),
+                                              const SizedBox(height: 4),
+                                              _StatusPill(
+                                                label: g.estatusAprobacion,
+                                                color: statusColor,
+                                              ),
+                                            ],
+                                          ),
+                                        ],
                                       ),
-                                      const SizedBox(height: 3),
-                                      Text(
-                                        '${g.categoriaNombre} · ${g.fechaGasto}',
-                                        style: const TextStyle(
-                                          fontSize: 12.5,
-                                          color: AppColors.textSecondary,
-                                        ),
+                                      const SizedBox(height: 10),
+                                      Row(
+                                        children: [
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 8,
+                                              vertical: 3.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.background,
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                            ),
+                                            child: Text(
+                                              g.metodoPago,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.textPrimary,
+                                              ),
+                                            ),
+                                          ),
+                                          if (g.proveedor != null &&
+                                              g.proveedor!.isNotEmpty) ...[
+                                            const SizedBox(width: 8),
+                                            const Icon(
+                                              Icons.storefront_outlined,
+                                              size: 13.5,
+                                              color: AppColors.textSecondary,
+                                            ),
+                                            const SizedBox(width: 4),
+                                            Expanded(
+                                              child: Text(
+                                                g.proveedor!,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  color:
+                                                      AppColors.textSecondary,
+                                                ),
+                                              ),
+                                            ),
+                                          ] else
+                                            const Spacer(),
+                                          const Icon(
+                                            Icons.edit_outlined,
+                                            size: 14,
+                                            color: AppColors.textSecondary,
+                                          ),
+                                        ],
                                       ),
                                     ],
                                   ),
                                 ),
-                                Column(
-                                  crossAxisAlignment: CrossAxisAlignment.end,
+                              ),
+                            ),
+                            if (widget.isAdmin) ...[
+                              const Divider(
+                                height: 1,
+                                thickness: 0.7,
+                                color: Color(0xFFECECF1),
+                              ),
+                              SizedBox(
+                                height: 42,
+                                child: Row(
                                   children: [
-                                    Text(
-                                      formatMoney(g.monto),
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.w700,
-                                        fontSize: 14.5,
-                                        color: AppColors.textPrimary,
+                                    Expanded(
+                                      child: _GastoActionBtn(
+                                        icon:
+                                            Icons.check_circle_outline_rounded,
+                                        label: 'Aprobar',
+                                        color: g.estatusAprobacion == 'aprobado'
+                                            ? const Color(0xFFAEAEB6)
+                                            : AppColors.success,
+                                        onTap: g.estatusAprobacion == 'aprobado'
+                                            ? null
+                                            : () => widget.onApprove(g),
                                       ),
                                     ),
-                                    const SizedBox(height: 4),
-                                    _StatusPill(
-                                      label: g.estatusAprobacion,
-                                      color: statusColor,
+                                    const VerticalDivider(
+                                      width: 1,
+                                      thickness: 0.7,
+                                      color: Color(0xFFECECF1),
+                                    ),
+                                    Expanded(
+                                      child: _GastoActionBtn(
+                                        icon: Icons.cancel_outlined,
+                                        label: 'Rechazar',
+                                        color:
+                                            g.estatusAprobacion == 'rechazado'
+                                                ? const Color(0xFFAEAEB6)
+                                                : const Color(0xFFB45309),
+                                        onTap:
+                                            g.estatusAprobacion == 'rechazado'
+                                                ? null
+                                                : () => widget.onReject(g),
+                                      ),
+                                    ),
+                                    const VerticalDivider(
+                                      width: 1,
+                                      thickness: 0.7,
+                                      color: Color(0xFFECECF1),
+                                    ),
+                                    Expanded(
+                                      child: _GastoActionBtn(
+                                        icon: Icons.delete_outline_rounded,
+                                        label: 'Eliminar',
+                                        color: AppColors.error,
+                                        onTap: () => widget.onDelete(g),
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ],
-                            ),
-                            if (g.proveedor != null &&
-                                g.proveedor!.isNotEmpty) ...[
-                              const SizedBox(height: 8),
-                              Text(
-                                'Proveedor: ${g.proveedor} · ${g.metodoPago}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: AppColors.textSecondary,
-                                ),
-                              ),
-                            ],
-                            if (widget.isAdmin) ...[
-                              const SizedBox(height: 10),
-                              const Divider(
-                                height: 1,
-                                color: AppColors.background,
-                              ),
-                              const SizedBox(height: 6),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.end,
-                                children: [
-                                  if (g.estatusAprobacion != 'aprobado')
-                                    TextButton.icon(
-                                      onPressed: () => widget.onApprove(g),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor: AppColors.success,
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.check_circle_outline_rounded,
-                                        size: 16,
-                                      ),
-                                      label: const Text(
-                                        'Aprobar',
-                                        style: TextStyle(fontSize: 12.5),
-                                      ),
-                                    ),
-                                  if (g.estatusAprobacion != 'rechazado')
-                                    TextButton.icon(
-                                      onPressed: () => widget.onReject(g),
-                                      style: TextButton.styleFrom(
-                                        foregroundColor:
-                                            AppColors.textSecondary,
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.cancel_outlined,
-                                        size: 16,
-                                      ),
-                                      label: const Text(
-                                        'Rechazar',
-                                        style: TextStyle(fontSize: 12.5),
-                                      ),
-                                    ),
-                                  IconButton(
-                                    tooltip: 'Eliminar gasto',
-                                    onPressed: () => widget.onDelete(g),
-                                    icon: const Icon(
-                                      Icons.delete_outline_rounded,
-                                      size: 18,
-                                      color: AppColors.error,
-                                    ),
-                                    visualDensity: VisualDensity.compact,
-                                  ),
-                                ],
                               ),
                             ],
                           ],
@@ -1463,16 +1554,59 @@ class _StatusPill extends StatelessWidget {
 // BOTTOM SHEETS & DIALOGS
 // ---------------------------------------------------------------------------
 
+class _GastoActionBtn extends StatelessWidget {
+  const _GastoActionBtn({
+    required this.icon,
+    required this.label,
+    required this.color,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final Color color;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: 15.5, color: color),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                  color: color,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _NuevoGastoSheet extends StatefulWidget {
   const _NuevoGastoSheet({
     required this.obraId,
     required this.categorias,
     required this.repository,
+    this.initialGasto,
   });
 
   final String obraId;
   final List<CategoriaGastoModel> categorias;
   final ObrasRepository repository;
+  final GastoModel? initialGasto;
 
   @override
   State<_NuevoGastoSheet> createState() => _NuevoGastoSheetState();
@@ -1487,10 +1621,23 @@ class _NuevoGastoSheetState extends State<_NuevoGastoSheet> {
   bool _saving = false;
   String? _error;
 
+  bool get _isEdit => widget.initialGasto != null;
+
   @override
   void initState() {
     super.initState();
-    _categoriaId = widget.categorias.first.id;
+    final g = widget.initialGasto;
+    if (g != null) {
+      _conceptoCtrl.text = g.concepto;
+      _proveedorCtrl.text = g.proveedor ?? '';
+      _montoCtrl.text = g.monto.toStringAsFixed(2);
+      final hasCat = widget.categorias.any((c) => c.id == g.categoriaId);
+      _categoriaId = hasCat ? g.categoriaId : widget.categorias.first.id;
+      const validMethods = {'efectivo', 'transferencia', 'tarjeta'};
+      _metodoPago = validMethods.contains(g.metodoPago) ? g.metodoPago : 'efectivo';
+    } else {
+      _categoriaId = widget.categorias.first.id;
+    }
   }
 
   @override
@@ -1515,10 +1662,12 @@ class _NuevoGastoSheetState extends State<_NuevoGastoSheet> {
     });
     try {
       final synced = await widget.repository.registrarGasto(
+        id: widget.initialGasto?.id,
         obraId: widget.obraId,
         categoriaId: _categoriaId,
         concepto: concepto,
         proveedor: _proveedorCtrl.text,
+        fechaGasto: widget.initialGasto?.fechaGasto,
         monto: monto,
         metodoPago: _metodoPago,
       );
@@ -1541,9 +1690,9 @@ class _NuevoGastoSheetState extends State<_NuevoGastoSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'Nuevo gasto',
-            style: TextStyle(
+          Text(
+            _isEdit ? 'Editar gasto' : 'Nuevo gasto',
+            style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
@@ -1629,7 +1778,7 @@ class _NuevoGastoSheetState extends State<_NuevoGastoSheet> {
                 ? const CupertinoActivityIndicator(
                     color: AppColors.textOnPrimary,
                   )
-                : const Text('Guardar gasto'),
+                : Text(_isEdit ? 'Guardar cambios' : 'Guardar gasto'),
           ),
         ],
       ),
@@ -1641,10 +1790,12 @@ class _NuevaTareaSheet extends StatefulWidget {
   const _NuevaTareaSheet({
     required this.obraId,
     required this.repository,
+    this.initialTarea,
   });
 
   final String obraId;
   final TareasRepository repository;
+  final TareaModel? initialTarea;
 
   @override
   State<_NuevaTareaSheet> createState() => _NuevaTareaSheetState();
@@ -1653,17 +1804,143 @@ class _NuevaTareaSheet extends StatefulWidget {
 class _NuevaTareaSheetState extends State<_NuevaTareaSheet> {
   final _tituloCtrl = TextEditingController();
   final _descripcionCtrl = TextEditingController();
-  final _fechaCtrl = TextEditingController();
+  DateTime? _fechaInicio;
+  DateTime? _fechaFinEstimada;
   String _prioridad = 'media';
   String _estatus = 'pendiente';
+  double _avance = 0;
   bool _saving = false;
   String? _error;
+
+  bool get _isEdit => widget.initialTarea != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final t = widget.initialTarea;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (t != null) {
+      _tituloCtrl.text = t.titulo;
+      _descripcionCtrl.text = t.descripcion ?? '';
+      _fechaInicio = today;
+      _fechaFinEstimada = _parseIsoDate(t.fechaLimite);
+      _prioridad = t.prioridad;
+      _estatus = t.estatus;
+      _avance = t.porcentajeAvance.toDouble();
+      _cargarFechaInicioLocal(t.id);
+    } else {
+      _fechaInicio = today;
+    }
+  }
+
+  Future<void> _cargarFechaInicioLocal(String tareaId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getString('tarea_inicio_$tareaId');
+      final parsed = _parseIsoDate(saved);
+      if (parsed != null && mounted) {
+        setState(() => _fechaInicio = parsed);
+      }
+    } catch (_) {}
+  }
+
+  DateTime? _parseIsoDate(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final clean = raw.trim().split('T').first;
+    final parts = clean.split('-');
+    if (parts.length != 3) return null;
+    final y = int.tryParse(parts[0]);
+    final m = int.tryParse(parts[1]);
+    final d = int.tryParse(parts[2]);
+    if (y == null || m == null || d == null) return null;
+    return DateTime(y, m, d);
+  }
+
+  String _formatIsoDate(DateTime date) {
+    final y = date.year.toString().padLeft(4, '0');
+    final m = date.month.toString().padLeft(2, '0');
+    final d = date.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
+  String _formatDisplayDate(DateTime? date) {
+    if (date == null) return 'Seleccionar';
+    const months = [
+      'ene', 'feb', 'mar', 'abr', 'may', 'jun',
+      'jul', 'ago', 'sep', 'oct', 'nov', 'dic',
+    ];
+    final d = date.day.toString().padLeft(2, '0');
+    return '$d ${months[date.month - 1]} ${date.year}';
+  }
+
+  Future<void> _pickFechaInicio() async {
+    final now = DateTime.now();
+    final initial = _fechaInicio ?? DateTime(now.year, now.month, now.day);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(now.year - 2),
+      lastDate: DateTime(now.year + 5),
+      helpText: 'Fecha de inicio',
+      cancelText: 'Cancelar',
+      confirmText: 'Aceptar',
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.primary,
+            onPrimary: AppColors.textOnPrimary,
+            surface: AppColors.surface,
+            onSurface: AppColors.textPrimary,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _fechaInicio = picked;
+      if (_fechaFinEstimada != null && _fechaFinEstimada!.isBefore(picked)) {
+        _fechaFinEstimada = null;
+      }
+    });
+  }
+
+  Future<void> _pickFechaFin() async {
+    final now = DateTime.now();
+    final start = _fechaInicio ?? DateTime(now.year, now.month, now.day);
+    final initial = _fechaFinEstimada != null &&
+            !_fechaFinEstimada!.isBefore(start)
+        ? _fechaFinEstimada!
+        : start.add(const Duration(days: 7));
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: start,
+      lastDate: DateTime(now.year + 5),
+      helpText: 'Fecha fin estimada (opcional)',
+      cancelText: 'Cancelar',
+      confirmText: 'Aceptar',
+      builder: (context, child) => Theme(
+        data: Theme.of(context).copyWith(
+          colorScheme: const ColorScheme.light(
+            primary: AppColors.primary,
+            onPrimary: AppColors.textOnPrimary,
+            surface: AppColors.surface,
+            onSurface: AppColors.textPrimary,
+          ),
+        ),
+        child: child!,
+      ),
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _fechaFinEstimada = picked);
+  }
 
   @override
   void dispose() {
     _tituloCtrl.dispose();
     _descripcionCtrl.dispose();
-    _fechaCtrl.dispose();
     super.dispose();
   }
 
@@ -1679,14 +1956,31 @@ class _NuevaTareaSheetState extends State<_NuevaTareaSheet> {
       _error = null;
     });
     try {
+      final pct = _avance.round();
+      final estatusFinal = pct == 100
+          ? 'completada'
+          : (pct > 0 && _estatus == 'pendiente' ? 'en_proceso' : _estatus);
+      final now = DateTime.now();
+      final effectiveInicio =
+          _fechaInicio ?? DateTime(now.year, now.month, now.day);
       final saved = await widget.repository.guardarTarea(
+        id: widget.initialTarea?.id,
         obraId: widget.obraId,
         titulo: titulo,
         descripcion: _descripcionCtrl.text,
         prioridad: _prioridad,
-        estatus: _estatus,
-        fechaLimite: _fechaCtrl.text,
+        estatus: estatusFinal,
+        porcentajeAvance: pct,
+        fechaLimite:
+            _fechaFinEstimada != null ? _formatIsoDate(_fechaFinEstimada!) : null,
       );
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(
+          'tarea_inicio_${saved.id}',
+          _formatIsoDate(effectiveInicio),
+        );
+      } catch (_) {}
       if (!mounted) return;
       Navigator.of(context).pop(saved);
     } catch (e) {
@@ -1700,15 +1994,15 @@ class _NuevaTareaSheetState extends State<_NuevaTareaSheet> {
   @override
   Widget build(BuildContext context) {
     final bottom = MediaQuery.viewInsetsOf(context).bottom;
-    return Padding(
+    return SingleChildScrollView(
       padding: EdgeInsets.fromLTRB(20, 20, 20, bottom + 24),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          const Text(
-            'Nueva tarea',
-            style: TextStyle(
+          Text(
+            _isEdit ? 'Editar tarea' : 'Nueva tarea',
+            style: const TextStyle(
               fontSize: 20,
               fontWeight: FontWeight.w700,
               color: AppColors.textPrimary,
@@ -1786,12 +2080,162 @@ class _NuevaTareaSheetState extends State<_NuevaTareaSheet> {
             ],
           ),
           const SizedBox(height: 12),
-          TextField(
-            controller: _fechaCtrl,
-            decoration: const InputDecoration(
-              labelText: 'Fecha límite YYYY-MM-DD (opcional)',
-              border: OutlineInputBorder(),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE0E0E8)),
             ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickFechaInicio,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Fecha de inicio',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.calendar_today_outlined,
+                                size: 14,
+                                color: AppColors.textPrimary,
+                              ),
+                              const SizedBox(width: 6),
+                              Flexible(
+                                child: Text(
+                                  _formatDisplayDate(_fechaInicio),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: AppColors.textPrimary,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+                Container(
+                  width: 1,
+                  height: 32,
+                  color: const Color(0xFFDADADE),
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                ),
+                Expanded(
+                  child: InkWell(
+                    onTap: _pickFechaFin,
+                    borderRadius: BorderRadius.circular(10),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 4,
+                        vertical: 4,
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Fin estimado (opcional)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: AppColors.textSecondary,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 3),
+                          Row(
+                            children: [
+                              const Icon(
+                                Icons.event_outlined,
+                                size: 15,
+                                color: AppColors.textPrimary,
+                              ),
+                              const SizedBox(width: 5),
+                              Expanded(
+                                child: Text(
+                                  _fechaFinEstimada != null
+                                      ? _formatDisplayDate(_fechaFinEstimada)
+                                      : 'Opcional',
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _fechaFinEstimada != null
+                                        ? AppColors.textPrimary
+                                        : AppColors.textSecondary,
+                                  ),
+                                ),
+                              ),
+                              if (_fechaFinEstimada != null)
+                                GestureDetector(
+                                  onTap: () =>
+                                      setState(() => _fechaFinEstimada = null),
+                                  child: const Icon(
+                                    Icons.close_rounded,
+                                    size: 16,
+                                    color: AppColors.textSecondary,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              const Text(
+                'Porcentaje de avance',
+                style: TextStyle(
+                  fontSize: 13.5,
+                  color: AppColors.textSecondary,
+                ),
+              ),
+              Text(
+                '${_avance.round()}%',
+                style: const TextStyle(
+                  fontSize: 14.5,
+                  fontWeight: FontWeight.w700,
+                  color: AppColors.textPrimary,
+                ),
+              ),
+            ],
+          ),
+          Slider(
+            value: _avance,
+            min: 0,
+            max: 100,
+            divisions: 20,
+            activeColor: AppColors.primary,
+            onChanged: (v) => setState(() => _avance = v),
           ),
           if (_error != null) ...[
             const SizedBox(height: 10),
@@ -1804,7 +2248,7 @@ class _NuevaTareaSheetState extends State<_NuevaTareaSheet> {
                 ? const CupertinoActivityIndicator(
                     color: AppColors.textOnPrimary,
                   )
-                : const Text('Guardar tarea'),
+                : Text(_isEdit ? 'Guardar cambios' : 'Guardar tarea'),
           ),
         ],
       ),

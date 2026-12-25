@@ -83,20 +83,23 @@ class ObrasRepository {
     }
   }
 
-  /// Registra un gasto vía `/sync/gastos/`. Retorna `true` si se sincronizó
+  /// Registra o actualiza un gasto vía `/sync/gastos/`. Retorna `true` si se sincronizó
   /// inmediatamente o `false` si se encoló offline en `OutboxQueue`.
   Future<bool> registrarGasto({
+    String? id,
     required String obraId,
     required int categoriaId,
     required String concepto,
     required double monto,
     String? proveedor,
+    String? fechaGasto,
     String metodoPago = 'efectivo',
   }) async {
     final now = DateTime.now();
-    final fecha =
-        '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
-    final gastoId = _uuid.v4();
+    final fecha = (fechaGasto != null && fechaGasto.trim().isNotEmpty)
+        ? fechaGasto.trim()
+        : '${now.year.toString().padLeft(4, '0')}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    final gastoId = (id != null && id.isNotEmpty) ? id : _uuid.v4();
     final payload = <String, dynamic>{
       'id': gastoId,
       'obra_id': obraId,
@@ -127,6 +130,37 @@ class ObrasRepository {
       );
       return false;
     }
+  }
+
+  Future<ObraModel> crearObra({
+    required String nombre,
+    required String codigoObra,
+    String? cliente,
+    String? direccion,
+    double presupuestoAsignado = 0,
+    required String fechaInicio,
+    String? fechaFinEstimada,
+    String estatus = 'planificacion',
+  }) async {
+    final cleanCliente =
+        cliente?.trim().isEmpty == true ? null : cliente?.trim();
+    final cleanDireccion =
+        direccion?.trim().isEmpty == true ? null : direccion?.trim();
+    final cleanFin =
+        fechaFinEstimada?.trim().isEmpty == true ? null : fechaFinEstimada?.trim();
+
+    final data = await _client.post('/obras/', {
+      'nombre': nombre.trim(),
+      'codigo_obra': codigoObra.trim(),
+      'cliente': cleanCliente,
+      'direccion': cleanDireccion,
+      'presupuesto_asignado': presupuestoAsignado,
+      'fecha_inicio': fechaInicio,
+      'fecha_fin_estimada': cleanFin,
+      'estatus': estatus,
+    });
+    final obraMap = data['obra'] as Map<String, dynamic>? ?? const {};
+    return ObraModel.fromJson(obraMap);
   }
 
   Future<void> actualizarEstatusGasto(String gastoId, String estatus) async {

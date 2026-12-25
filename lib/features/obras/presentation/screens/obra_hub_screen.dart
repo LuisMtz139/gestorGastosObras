@@ -207,10 +207,11 @@ class _ObraHubScreenState extends State<ObraHubScreen> {
                 Icons.file_download_outlined,
                 color: AppColors.textPrimary,
               ),
-              onPressed: () => descargarReporteExcel(
+              onPressed: () => mostrarOpcionesExportacion(
                 context,
-                obraId: obra.id,
-                codigoObra: obra.codigoObra,
+                obra: obra,
+                resumen: _resumen,
+                repository: _repository,
               ),
             ),
           if (_loading)
