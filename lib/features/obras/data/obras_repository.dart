@@ -163,6 +163,18 @@ class ObrasRepository {
     return ObraModel.fromJson(obraMap);
   }
 
+  Future<ObraModel> actualizarEstatusObra(String obraId, String estatus) async {
+    final data = await _client.patch('/obras/$obraId/estatus/', {
+      'estatus': estatus,
+    });
+    final obraMap = data['obra'] as Map<String, dynamic>? ?? const {};
+    return ObraModel.fromJson(obraMap);
+  }
+
+  Future<void> eliminarObra(String obraId) async {
+    await _client.delete('/obras/$obraId/');
+  }
+
   Future<void> actualizarEstatusGasto(String gastoId, String estatus) async {
     await _client.patch('/gastos/$gastoId/estatus/', {
       'estatus_aprobacion': estatus,

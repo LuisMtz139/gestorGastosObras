@@ -4,6 +4,7 @@ import 'core/security/session_manager.dart';
 import 'core/theme/app_theme.dart';
 import 'features/auth/presentation/screens/login_screen.dart';
 import 'features/obras/presentation/screens/obras_screen.dart';
+import 'shared/layouts/main_shell_screen.dart';
 
 class GestorGastosApp extends StatelessWidget {
   const GestorGastosApp({super.key});
@@ -19,7 +20,7 @@ class GestorGastosApp extends StatelessWidget {
           : LoginScreen.routeName,
       routes: {
         LoginScreen.routeName: (_) => const LoginScreen(),
-        ObrasScreen.routeName: (_) => const ObrasScreen(),
+        ObrasScreen.routeName: (_) => const MainShellScreen(),
       },
     );
   }

@@ -30,6 +30,7 @@ class _ObrasScreenState extends State<ObrasScreen> {
   List<ObraModel> _obras = const [];
   int _unreadCount = 0;
   String _selectedFilter = 'todas';
+  bool _showTerminadas = false;
 
   @override
   void initState() {
@@ -113,9 +114,17 @@ class _ObrasScreenState extends State<ObrasScreen> {
     await _cargarObras();
   }
 
+  List<ObraModel> get _activeObras =>
+      _obras.where((o) => o.estatus.toLowerCase() != 'finalizada').toList();
+
+  List<ObraModel> get _finishedObras =>
+      _obras.where((o) => o.estatus.toLowerCase() == 'finalizada').toList();
+
   List<ObraModel> get _filteredObras {
-    if (_selectedFilter == 'todas') return _obras;
-    return _obras.where((o) => o.estatus == _selectedFilter).toList();
+    if (_showTerminadas) return _finishedObras;
+    final base = _activeObras;
+    if (_selectedFilter == 'todas') return base;
+    return base.where((o) => o.estatus == _selectedFilter).toList();
   }
 
   @override
@@ -133,8 +142,10 @@ class _ObrasScreenState extends State<ObrasScreen> {
         ? (totalGastado / totalPresupuesto).clamp(0.0, 1.0)
         : 0.0;
 
+    final activeObras = _activeObras;
+    final finishedObras = _finishedObras;
     final availableStatuses = <String>{
-      for (final o in _obras) o.estatus,
+      for (final o in activeObras) o.estatus,
     }.toList();
     final filtered = _filteredObras;
 
@@ -142,6 +153,7 @@ class _ObrasScreenState extends State<ObrasScreen> {
       backgroundColor: AppColors.background,
       floatingActionButton: usuario?.rol == 'admin'
           ? FloatingActionButton(
+              heroTag: 'fab_obras',
               onPressed: _abrirNuevaObra,
               tooltip: 'Nueva obra',
               backgroundColor: AppColors.primary,
@@ -291,12 +303,49 @@ class _ObrasScreenState extends State<ObrasScreen> {
 
                       const SizedBox(height: 22),
 
-                      // Encabezado de proyectos activos
+                      // Selector Activas / Terminadas
+                      Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFE9E9EE),
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: _SectionTabBtn(
+                                label: 'Activas (${activeObras.length})',
+                                selected: !_showTerminadas,
+                                onTap: () => setState(() {
+                                  _showTerminadas = false;
+                                  _selectedFilter = 'todas';
+                                }),
+                              ),
+                            ),
+                            Expanded(
+                              child: _SectionTabBtn(
+                                label: 'Terminadas (${finishedObras.length})',
+                                selected: _showTerminadas,
+                                onTap: () => setState(() {
+                                  _showTerminadas = true;
+                                  _selectedFilter = 'todas';
+                                }),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      // Encabezado de proyectos
                       Row(
                         children: [
-                          const Text(
-                            'Proyectos activos',
-                            style: TextStyle(
+                          Text(
+                            _showTerminadas
+                                ? 'Obras terminadas'
+                                : 'Proyectos activos',
+                            style: const TextStyle(
                               fontSize: 16.5,
                               fontWeight: FontWeight.w700,
                               color: AppColors.textPrimary,
@@ -310,7 +359,9 @@ class _ObrasScreenState extends State<ObrasScreen> {
                               vertical: 2.5,
                             ),
                             decoration: BoxDecoration(
-                              color: AppColors.primary,
+                              color: _showTerminadas
+                                  ? const Color(0xFF1D4ED8)
+                                  : AppColors.primary,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Text(
@@ -325,8 +376,8 @@ class _ObrasScreenState extends State<ObrasScreen> {
                         ],
                       ),
 
-                      // Filtros por estatus (solo si hay más de un estatus)
-                      if (availableStatuses.length > 1) ...[
+                      // Filtros por estatus (solo en Activas si hay más de un estatus)
+                      if (!_showTerminadas && availableStatuses.length > 1) ...[
                         const SizedBox(height: 10),
                         SizedBox(
                           height: 34,
@@ -366,17 +417,19 @@ class _ObrasScreenState extends State<ObrasScreen> {
                             borderRadius: BorderRadius.circular(18),
                             border: Border.all(color: const Color(0xFFEAEAEF)),
                           ),
-                          child: const Column(
+                          child: Column(
                             children: [
-                              Icon(
+                              const Icon(
                                 Icons.apartment_outlined,
                                 size: 36,
                                 color: AppColors.textSecondary,
                               ),
-                              SizedBox(height: 8),
+                              const SizedBox(height: 8),
                               Text(
-                                'No hay obras en este estado',
-                                style: TextStyle(
+                                _showTerminadas
+                                    ? 'Aún no hay obras terminadas'
+                                    : 'No hay obras en este estado',
+                                style: const TextStyle(
                                   fontSize: 14,
                                   fontWeight: FontWeight.w600,
                                   color: AppColors.textPrimary,
@@ -601,6 +654,51 @@ class _HeroMetricChip extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _SectionTabBtn extends StatelessWidget {
+  const _SectionTabBtn({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 9),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.surface : Colors.transparent,
+          borderRadius: BorderRadius.circular(11),
+          boxShadow: selected
+              ? const [
+                  BoxShadow(
+                    color: Color(0x14000000),
+                    blurRadius: 6,
+                    offset: Offset(0, 2),
+                  ),
+                ]
+              : null,
+        ),
+        child: Text(
+          label,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? AppColors.textPrimary : AppColors.textSecondary,
+          ),
+        ),
       ),
     );
   }

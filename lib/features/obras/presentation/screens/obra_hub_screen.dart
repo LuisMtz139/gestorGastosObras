@@ -53,6 +53,222 @@ class _ObraHubScreenState extends State<ObraHubScreen> {
     if (mounted) _cargarResumen();
   }
 
+  Future<void> _cambiarEstatusObra({
+    required ObraModel obra,
+    required bool finalizar,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Text(
+          finalizar ? 'Terminar obra' : 'Reactivar obra',
+          style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+        ),
+        content: Text(
+          finalizar
+              ? '¿Marcar "${obra.nombre}" como terminada? No se eliminará; quedará disponible en el apartado de Obras terminadas.'
+              : '¿Deseas reactivar "${obra.nombre}" para que vuelva a aparecer en Proyectos activos?',
+          style: const TextStyle(fontSize: 14, color: AppColors.textSecondary),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(false),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: finalizar ? AppColors.success : AppColors.primary,
+              foregroundColor: AppColors.textOnPrimary,
+              minimumSize: const Size(0, 40),
+            ),
+            child: Text(finalizar ? 'Terminar obra' : 'Reactivar'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    final nuevoEstatus = finalizar ? 'finalizada' : 'en_proceso';
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _repository.actualizarEstatusObra(obra.id, nuevoEstatus);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text(
+            finalizar
+                ? 'Obra marcada como terminada.'
+                : 'Obra reactivada y movida a activas.',
+          ),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      await _cargarResumen();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('No se pudo actualizar el estatus: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
+  Future<void> _confirmarEliminarObra(ObraModel obra) async {
+    final resumen = _resumen;
+    final gastosCount = resumen?.obra.totalGastos ?? obra.totalGastos;
+    final tareasCount = resumen?.tareasResumen.total ?? 0;
+    final evidenciasCount = resumen?.evidenciasTotal ?? 0;
+    final planosCount = resumen?.planosTotal ?? 0;
+
+    final items = <String>[
+      if (gastosCount > 0)
+        '$gastosCount ${gastosCount == 1 ? "gasto" : "gastos"}',
+      if (tareasCount > 0)
+        '$tareasCount ${tareasCount == 1 ? "tarea" : "tareas"}',
+      if (evidenciasCount > 0)
+        '$evidenciasCount ${evidenciasCount == 1 ? "imagen / evidencia" : "imágenes / evidencias"}',
+      if (planosCount > 0)
+        '$planosCount ${planosCount == 1 ? "plano" : "planos"}',
+    ];
+    final hasInfo = items.isNotEmpty;
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+        title: Row(
+          children: [
+            Icon(
+              hasInfo
+                  ? Icons.warning_amber_rounded
+                  : Icons.delete_outline_rounded,
+              color: hasInfo ? const Color(0xFFD97706) : AppColors.error,
+              size: 24,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                hasInfo ? 'Obra con información' : 'Eliminar obra',
+                style:
+                    const TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              hasInfo
+                  ? 'Estás a punto de eliminar "${obra.nombre}" junto con toda su información registrada. Esta acción no se puede deshacer:'
+                  : '¿Seguro que deseas eliminar permanentemente "${obra.nombre}"?',
+              style: const TextStyle(
+                fontSize: 13.5,
+                color: AppColors.textSecondary,
+                height: 1.4,
+              ),
+            ),
+            if (hasInfo) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFFFBEB),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: const Color(0xFFFDE68A)),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final item in items)
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 2),
+                        child: Text(
+                          '• $item',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF92400E),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop('cancel'),
+            child: const Text(
+              'Cancelar',
+              style: TextStyle(color: AppColors.textSecondary),
+            ),
+          ),
+          if (hasInfo && obra.estatus != 'finalizada')
+            TextButton(
+              onPressed: () => Navigator.of(dialogCtx).pop('terminar'),
+              child: const Text(
+                'Terminar obra',
+                style: TextStyle(
+                  color: AppColors.success,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ),
+          ElevatedButton(
+            onPressed: () => Navigator.of(dialogCtx).pop('delete'),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: AppColors.textOnPrimary,
+              minimumSize: const Size(0, 40),
+            ),
+            child: Text(hasInfo ? 'Eliminar todo' : 'Eliminar'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || action == null || action == 'cancel') return;
+    if (action == 'terminar') {
+      await _cambiarEstatusObra(obra: obra, finalizar: true);
+      return;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      await _repository.eliminarObra(obra.id);
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('Obra "${obra.nombre}" eliminada.'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+      Navigator.of(context).pop();
+    } catch (e) {
+      if (!mounted) return;
+      messenger.showSnackBar(
+        SnackBar(
+          content: Text('No se pudo eliminar la obra: $e'),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final obra = _resumen?.obra ?? widget.obra;
@@ -202,7 +418,7 @@ class _ObraHubScreenState extends State<ObraHubScreen> {
         actions: [
           if (canReportes)
             IconButton(
-              tooltip: 'Exportar Excel',
+              tooltip: 'Exportar reporte',
               icon: const Icon(
                 Icons.file_download_outlined,
                 color: AppColors.textPrimary,
@@ -213,6 +429,86 @@ class _ObraHubScreenState extends State<ObraHubScreen> {
                 resumen: _resumen,
                 repository: _repository,
               ),
+            ),
+          if (isAdmin)
+            PopupMenuButton<String>(
+              tooltip: 'Más opciones',
+              icon: const Icon(
+                Icons.more_vert_rounded,
+                color: AppColors.textPrimary,
+              ),
+              color: AppColors.surface,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              onSelected: (value) {
+                if (value == 'terminar') {
+                  _cambiarEstatusObra(obra: obra, finalizar: true);
+                } else if (value == 'reactivar') {
+                  _cambiarEstatusObra(obra: obra, finalizar: false);
+                } else if (value == 'eliminar') {
+                  _confirmarEliminarObra(obra);
+                }
+              },
+              itemBuilder: (_) => [
+                if (obra.estatus != 'finalizada')
+                  const PopupMenuItem<String>(
+                    value: 'terminar',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.task_alt_rounded,
+                          size: 19,
+                          color: AppColors.success,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Terminar obra',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  )
+                else
+                  const PopupMenuItem<String>(
+                    value: 'reactivar',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.restore_rounded,
+                          size: 19,
+                          color: AppColors.primary,
+                        ),
+                        SizedBox(width: 10),
+                        Text(
+                          'Reactivar obra',
+                          style: TextStyle(fontWeight: FontWeight.w600),
+                        ),
+                      ],
+                    ),
+                  ),
+                const PopupMenuDivider(),
+                const PopupMenuItem<String>(
+                  value: 'eliminar',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.delete_outline_rounded,
+                        size: 19,
+                        color: AppColors.error,
+                      ),
+                      SizedBox(width: 10),
+                      Text(
+                        'Eliminar obra',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.error,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           if (_loading)
             const Padding(
