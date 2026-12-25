@@ -1,33 +1,36 @@
-import 'package:flutter/foundation.dart';
-
 /// Configuración de URL base del backend Django.
-/// - Emulador Android: 10.0.2.2 apunta al localhost del equipo anfitrión.
-/// - Web / Desktop: 127.0.0.1.
+/// Producción: https://tecnologi.icu/gastos/api/v1 (Nginx en 179.66.149.176).
+/// Se puede sobreescribir con `--dart-define=API_BASE_URL=...`.
 abstract final class ApiConfig {
+  static const String _defaultBaseUrl = 'https://tecnologi.icu/gastos/api/v1';
+
   static String get baseUrl {
     const override = String.fromEnvironment('API_BASE_URL');
     if (override.isNotEmpty) return override;
-    if (kIsWeb) return 'http://127.0.0.1:8000/api/v1';
-    if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:8000/api/v1';
-    }
-    return 'http://127.0.0.1:8000/api/v1';
+    return _defaultBaseUrl;
   }
 
-  /// Convierte rutas relativas (`/media/...`) en URLs absolutas usando el origen
-  /// configurado en [baseUrl].
+  /// Convierte rutas relativas (`/media/...`) en URLs absolutas usando el prefijo
+  /// del backend configurado en [baseUrl] (por ejemplo `https://tecnologi.icu/gastos`).
   static String resolveUrl(String rawUrl) {
     final trimmed = rawUrl.trim();
     if (trimmed.isEmpty) return '';
     if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
       return trimmed;
     }
-    final apiUri = Uri.parse(baseUrl);
-    final origin =
-        '${apiUri.scheme}://${apiUri.host}${apiUri.hasPort ? ':${apiUri.port}' : ''}';
+    final normalizedBase = baseUrl.endsWith('/')
+        ? baseUrl.substring(0, baseUrl.length - 1)
+        : baseUrl;
+    final apiIdx = normalizedBase.indexOf('/api/');
+    final root = apiIdx != -1
+        ? normalizedBase.substring(0, apiIdx)
+        : (() {
+            final apiUri = Uri.parse(baseUrl);
+            return '${apiUri.scheme}://${apiUri.host}${apiUri.hasPort ? ':${apiUri.port}' : ''}';
+          })();
     if (trimmed.startsWith('/')) {
-      return '$origin$trimmed';
+      return '$root$trimmed';
     }
-    return '$origin/$trimmed';
+    return '$root/$trimmed';
   }
 }
