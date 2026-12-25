@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
@@ -12,6 +13,7 @@ import '../../../../core/security/session_manager.dart';
 import '../../../../core/storage/offline_cache.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/utils/report_downloader.dart';
+import '../../../../core/utils/web_open.dart';
 import '../../../obras/models/obra_model.dart';
 import '../../data/planos_repository.dart';
 import '../../models/plano_model.dart';
@@ -87,6 +89,25 @@ class _PlanosScreenState extends State<PlanosScreen> {
     if (_descargando.contains(plano.id)) return;
     final resolvedUrl = ApiConfig.resolveUrl(plano.url);
     if (resolvedUrl.isEmpty) return;
+
+    if (kIsWeb) {
+      final safeCode =
+          plano.codigoPlano.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
+      final uriPath = Uri.tryParse(resolvedUrl)?.path ?? '';
+      final ext = uriPath.contains('.')
+          ? '.${uriPath.split('.').last.toLowerCase()}'
+          : (plano.isImage ? '.jpg' : '.pdf');
+      triggerBrowserDownload(resolvedUrl, '$safeCode$ext');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Descargando "${plano.codigoPlano}"...'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+      return;
+    }
 
     setState(() => _descargando.add(plano.id));
     final messenger = ScaffoldMessenger.of(context);
@@ -170,6 +191,25 @@ class _PlanosScreenState extends State<PlanosScreen> {
         plano: plano,
         localPath: _planosLocales[plano.id],
         onOpenInApp: () async {
+          if (kIsWeb) {
+            final resolvedUrl = ApiConfig.resolveUrl(plano.url);
+            if (resolvedUrl.isEmpty || !mounted) return;
+            if (plano.isImage) {
+              await Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (_) => _InAppPlanoViewerScreen(
+                    plano: plano,
+                    filePath: '',
+                    networkUrl: resolvedUrl,
+                    mimeType: plano.tipoMime,
+                  ),
+                ),
+              );
+            } else {
+              openUrlInNewTab(resolvedUrl);
+            }
+            return;
+          }
           final path = await _asegurarArchivoLocal(plano);
           if (path != null && mounted) {
             final mime = _mimeTypeForPlano(plano, path);
@@ -185,6 +225,13 @@ class _PlanosScreenState extends State<PlanosScreen> {
           }
         },
         onDownloadAndOpen: () async {
+          if (kIsWeb) {
+            final resolvedUrl = ApiConfig.resolveUrl(plano.url);
+            if (resolvedUrl.isNotEmpty) {
+              openUrlInNewTab(resolvedUrl);
+            }
+            return;
+          }
           final path = await _asegurarArchivoLocal(plano);
           if (path != null && mounted) {
             final mime = _mimeTypeForPlano(plano, path);
@@ -1265,11 +1312,13 @@ class _InAppPlanoViewerScreen extends StatefulWidget {
     required this.plano,
     required this.filePath,
     required this.mimeType,
+    this.networkUrl,
   });
 
   final PlanoModel plano;
   final String filePath;
   final String mimeType;
+  final String? networkUrl;
 
   @override
   State<_InAppPlanoViewerScreen> createState() =>
@@ -1380,11 +1429,19 @@ class _InAppPlanoViewerScreenState extends State<_InAppPlanoViewerScreen> {
           IconButton(
             tooltip: 'Abrir en lector externo',
             icon: const Icon(Icons.open_in_new_rounded),
-            onPressed: () => abrirArchivoExterno(
-              context,
-              filePath: widget.filePath,
-              mimeType: widget.mimeType,
-            ),
+            onPressed: () {
+              if (kIsWeb &&
+                  widget.networkUrl != null &&
+                  widget.networkUrl!.isNotEmpty) {
+                openUrlInNewTab(widget.networkUrl!);
+                return;
+              }
+              abrirArchivoExterno(
+                context,
+                filePath: widget.filePath,
+                mimeType: widget.mimeType,
+              );
+            },
           ),
         ],
       ),
@@ -1475,14 +1532,32 @@ class _InAppPlanoViewerScreenState extends State<_InAppPlanoViewerScreen> {
       );
     }
     if (_isImage) {
+      final netUrl = widget.networkUrl;
       return Center(
         child: InteractiveViewer(
           minScale: 0.8,
           maxScale: 5.0,
-          child: Image.file(
-            File(widget.filePath),
-            fit: BoxFit.contain,
-          ),
+          child: (netUrl != null && netUrl.isNotEmpty)
+              ? Image.network(
+                  netUrl,
+                  fit: BoxFit.contain,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return const CupertinoActivityIndicator(
+                      radius: 14,
+                      color: Colors.white,
+                    );
+                  },
+                  errorBuilder: (_, _, _) => const Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white54,
+                    size: 64,
+                  ),
+                )
+              : Image.file(
+                  File(widget.filePath),
+                  fit: BoxFit.contain,
+                ),
         ),
       );
     }
