@@ -9,6 +9,7 @@ import '../../../notificaciones/data/notificaciones_repository.dart';
 import '../../../notificaciones/presentation/screens/notificaciones_screen.dart';
 import '../../data/obras_repository.dart';
 import '../../models/obra_model.dart';
+import '../widgets/obras_chart_card.dart';
 import 'obra_hub_screen.dart';
 
 class ObrasScreen extends StatefulWidget {
@@ -27,6 +28,7 @@ class _ObrasScreenState extends State<ObrasScreen> {
   String? _error;
   List<ObraModel> _obras = const [];
   int _unreadCount = 0;
+  String _selectedFilter = 'todas';
 
   @override
   void initState() {
@@ -67,13 +69,39 @@ class _ObrasScreenState extends State<ObrasScreen> {
     Navigator.of(context).pushReplacementNamed(LoginScreen.routeName);
   }
 
+  Future<void> _openObra(ObraModel obra) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ObraHubScreen(obra: obra),
+      ),
+    );
+    if (mounted) _cargarObras();
+  }
+
+  List<ObraModel> get _filteredObras {
+    if (_selectedFilter == 'todas') return _obras;
+    return _obras.where((o) => o.estatus == _selectedFilter).toList();
+  }
+
   @override
   Widget build(BuildContext context) {
     final usuario = SessionManager.instance.usuario;
+    final canSeeFinancials =
+        _obras.any((o) => o.puedeVerGastos) || usuario?.rol == 'admin';
+    final obrasFin = _obras.where((o) => o.puedeVerGastos).toList();
     final totalPresupuesto =
-        _obras.fold<double>(0, (acc, o) => acc + o.presupuestoAsignado);
+        obrasFin.fold<double>(0, (acc, o) => acc + o.presupuestoAsignado);
     final totalGastado =
-        _obras.fold<double>(0, (acc, o) => acc + o.totalGastado);
+        obrasFin.fold<double>(0, (acc, o) => acc + o.totalGastado);
+    final totalDisponible = totalPresupuesto - totalGastado;
+    final globalRatio = totalPresupuesto > 0
+        ? (totalGastado / totalPresupuesto).clamp(0.0, 1.0)
+        : 0.0;
+
+    final availableStatuses = <String>{
+      for (final o in _obras) o.estatus,
+    }.toList();
+    final filtered = _filteredObras;
 
     return Scaffold(
       backgroundColor: AppColors.background,
@@ -152,7 +180,8 @@ class _ObrasScreenState extends State<ObrasScreen> {
           ),
           IconButton(
             tooltip: 'Actualizar',
-            icon: const Icon(Icons.refresh_rounded, color: AppColors.textPrimary),
+            icon:
+                const Icon(Icons.refresh_rounded, color: AppColors.textPrimary),
             onPressed: () {
               _cargarObras();
               _cargarNoLeidas();
@@ -160,13 +189,16 @@ class _ObrasScreenState extends State<ObrasScreen> {
           ),
           IconButton(
             tooltip: 'Cerrar sesión',
-            icon: const Icon(Icons.logout_rounded, color: AppColors.textPrimary),
+            icon:
+                const Icon(Icons.logout_rounded, color: AppColors.textPrimary),
             onPressed: _logout,
           ),
         ],
       ),
       body: RefreshIndicator(
-        onRefresh: _cargarObras,
+        onRefresh: () async {
+          await Future.wait([_cargarObras(), _cargarNoLeidas()]);
+        },
         color: AppColors.primary,
         child: _loading
             ? const Center(child: CupertinoActivityIndicator(radius: 14))
@@ -193,129 +225,375 @@ class _ObrasScreenState extends State<ObrasScreen> {
                 : ListView(
                     padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
                     children: [
-                      // Tarjeta resumen global
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: AppColors.primary,
-                          borderRadius: BorderRadius.circular(20),
+                      // Tarjeta resumen global mejorada
+                      _HeroSummaryCard(
+                        canSeeFinancials: canSeeFinancials,
+                        totalGastado: totalGastado,
+                        totalPresupuesto: totalPresupuesto,
+                        totalDisponible: totalDisponible,
+                        globalRatio: globalRatio,
+                        totalObras: _obras.length,
+                      ),
+
+                      // Gráfica interactiva de ejecución
+                      if (canSeeFinancials && _obras.isNotEmpty) ...[
+                        const SizedBox(height: 16),
+                        ObrasChartCard(
+                          obras: _obras,
+                          onTapObra: _openObra,
                         ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            if (_obras.any((o) => o.puedeVerGastos) ||
-                                usuario?.rol == 'admin') ...[
-                              const Text(
-                                'Gasto total registrado',
-                                style: TextStyle(
-                                  color: Color(0xFFB0B0B8),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                ),
+                      ],
+
+                      const SizedBox(height: 22),
+
+                      // Encabezado de proyectos activos
+                      Row(
+                        children: [
+                          const Text(
+                            'Proyectos activos',
+                            style: TextStyle(
+                              fontSize: 16.5,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                              letterSpacing: -0.3,
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 2.5,
+                            ),
+                            decoration: BoxDecoration(
+                              color: AppColors.primary,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(
+                              '${filtered.length}',
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: AppColors.textOnPrimary,
                               ),
-                              const SizedBox(height: 6),
+                            ),
+                          ),
+                        ],
+                      ),
+
+                      // Filtros por estatus (solo si hay más de un estatus)
+                      if (availableStatuses.length > 1) ...[
+                        const SizedBox(height: 10),
+                        SizedBox(
+                          height: 34,
+                          child: ListView(
+                            scrollDirection: Axis.horizontal,
+                            children: [
+                              _FilterPill(
+                                label: 'Todas',
+                                selected: _selectedFilter == 'todas',
+                                onTap: () =>
+                                    setState(() => _selectedFilter = 'todas'),
+                              ),
+                              for (final st in availableStatuses) ...[
+                                const SizedBox(width: 8),
+                                _FilterPill(
+                                  label: _estatusMeta(st).label,
+                                  selected: _selectedFilter == st,
+                                  onTap: () =>
+                                      setState(() => _selectedFilter = st),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ],
+
+                      const SizedBox(height: 12),
+
+                      if (filtered.isEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 20,
+                            vertical: 32,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.surface,
+                            borderRadius: BorderRadius.circular(18),
+                            border: Border.all(color: const Color(0xFFEAEAEF)),
+                          ),
+                          child: const Column(
+                            children: [
+                              Icon(
+                                Icons.apartment_outlined,
+                                size: 36,
+                                color: AppColors.textSecondary,
+                              ),
+                              SizedBox(height: 8),
                               Text(
-                                formatMoney(totalGastado),
-                                style: const TextStyle(
-                                  color: AppColors.textOnPrimary,
-                                  fontSize: 30,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.8,
-                                ),
-                              ),
-                              const SizedBox(height: 14),
-                              Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    'Presupuesto: ${formatMoney(totalPresupuesto)}',
-                                    style: const TextStyle(
-                                      color: Color(0xFFD1D1D6),
-                                      fontSize: 12.5,
-                                    ),
-                                  ),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 10, vertical: 4),
-                                    decoration: BoxDecoration(
-                                      color: const Color(0x26FFFFFF),
-                                      borderRadius: BorderRadius.circular(20),
-                                    ),
-                                    child: Text(
-                                      _obras.length == 1
-                                          ? '1 obra'
-                                          : '${_obras.length} obras',
-                                      style: const TextStyle(
-                                        color: AppColors.textOnPrimary,
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ] else ...[
-                              const Text(
-                                'Obras asignadas',
+                                'No hay obras en este estado',
                                 style: TextStyle(
-                                  color: Color(0xFFB0B0B8),
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                _obras.length == 1
-                                    ? '1 proyecto activo'
-                                    : '${_obras.length} proyectos activos',
-                                style: const TextStyle(
-                                  color: AppColors.textOnPrimary,
-                                  fontSize: 26,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: -0.6,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              const Text(
-                                'Abre una obra para subir evidencias o revisar tareas.',
-                                style: TextStyle(
-                                  color: Color(0xFFD1D1D6),
-                                  fontSize: 12.5,
+                                  fontSize: 14,
+                                  fontWeight: FontWeight.w600,
+                                  color: AppColors.textPrimary,
                                 ),
                               ),
                             ],
-                          ],
-                        ),
-                      ),
-                      const SizedBox(height: 20),
-                      const Text(
-                        'Proyectos activos',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: AppColors.textPrimary,
-                          letterSpacing: -0.3,
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      for (final obra in _obras)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 12),
-                          child: _ObraCard(
-                            obra: obra,
-                            onTap: () async {
-                              await Navigator.of(context).push(
-                                MaterialPageRoute<void>(
-                                  builder: (_) => ObraHubScreen(obra: obra),
-                                ),
-                              );
-                              if (mounted) _cargarObras();
-                            },
                           ),
-                        ),
+                        )
+                      else
+                        for (final obra in filtered)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 12),
+                            child: _ObraCard(
+                              obra: obra,
+                              onTap: () => _openObra(obra),
+                            ),
+                          ),
                     ],
                   ),
+      ),
+    );
+  }
+}
+
+class _HeroSummaryCard extends StatelessWidget {
+  const _HeroSummaryCard({
+    required this.canSeeFinancials,
+    required this.totalGastado,
+    required this.totalPresupuesto,
+    required this.totalDisponible,
+    required this.globalRatio,
+    required this.totalObras,
+  });
+
+  final bool canSeeFinancials;
+  final double totalGastado;
+  final double totalPresupuesto;
+  final double totalDisponible;
+  final double globalRatio;
+  final int totalObras;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (globalRatio * 100).toStringAsFixed(1);
+
+    return Container(
+      padding: const EdgeInsets.all(20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [
+            Color(0xFF1A1A1F),
+            Color(0xFF000000),
+          ],
+        ),
+        borderRadius: BorderRadius.circular(22),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22000000),
+            blurRadius: 18,
+            offset: Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (canSeeFinancials) ...[
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                const Text(
+                  'Gasto total registrado',
+                  style: TextStyle(
+                    color: Color(0xFFB0B0B8),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0x24FFFFFF),
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Text(
+                    '$pct% ejercido',
+                    style: const TextStyle(
+                      color: AppColors.textOnPrimary,
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              formatMoney(totalGastado),
+              style: const TextStyle(
+                color: AppColors.textOnPrimary,
+                fontSize: 30,
+                fontWeight: FontWeight.w800,
+                letterSpacing: -0.9,
+              ),
+            ),
+            const SizedBox(height: 12),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: LinearProgressIndicator(
+                value: globalRatio,
+                minHeight: 6,
+                backgroundColor: const Color(0x26FFFFFF),
+                valueColor: AlwaysStoppedAnimation<Color>(
+                  globalRatio >= 0.95
+                      ? const Color(0xFFFF6B6B)
+                      : globalRatio >= 0.80
+                          ? const Color(0xFFFBBF24)
+                          : AppColors.textOnPrimary,
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  child: _HeroMetricChip(
+                    label: 'Presupuesto',
+                    value: formatMoney(totalPresupuesto),
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _HeroMetricChip(
+                    label: 'Disponible',
+                    value: formatMoney(totalDisponible),
+                    valueColor: totalDisponible < 0
+                        ? const Color(0xFFFF8A80)
+                        : AppColors.textOnPrimary,
+                  ),
+                ),
+              ],
+            ),
+          ] else ...[
+            const Text(
+              'Obras asignadas',
+              style: TextStyle(
+                color: Color(0xFFB0B0B8),
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              totalObras == 1
+                  ? '1 proyecto activo'
+                  : '$totalObras proyectos activos',
+              style: const TextStyle(
+                color: AppColors.textOnPrimary,
+                fontSize: 26,
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.6,
+              ),
+            ),
+            const SizedBox(height: 6),
+            const Text(
+              'Abre una obra para subir evidencias o revisar tareas.',
+              style: TextStyle(
+                color: Color(0xFFD1D1D6),
+                fontSize: 12.5,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _HeroMetricChip extends StatelessWidget {
+  const _HeroMetricChip({
+    required this.label,
+    required this.value,
+    this.valueColor = AppColors.textOnPrimary,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+      decoration: BoxDecoration(
+        color: const Color(0x18FFFFFF),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: const TextStyle(
+              color: Color(0xFFAEAEB6),
+              fontSize: 11,
+              fontWeight: FontWeight.w500,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: valueColor,
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              letterSpacing: -0.2,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _FilterPill extends StatelessWidget {
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 160),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.primary : AppColors.surface,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(
+            color: selected ? AppColors.primary : const Color(0xFFE2E2E8),
+          ),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 12.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? AppColors.textOnPrimary : AppColors.textPrimary,
+          ),
+        ),
       ),
     );
   }
@@ -330,105 +608,403 @@ class _ObraCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final pct = (obra.porcentajeEjercido * 100).toStringAsFixed(1);
-    return Material(
-      color: AppColors.surface,
-      borderRadius: BorderRadius.circular(18),
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(18),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      obra.nombre,
-                      style: const TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w700,
-                        color: AppColors.textPrimary,
-                        letterSpacing: -0.3,
-                      ),
-                    ),
-                  ),
-                  Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: AppColors.background,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Text(
-                      obra.codigoObra,
-                      style: const TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (obra.cliente != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  obra.cliente!,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: AppColors.textSecondary,
-                  ),
-                ),
-              ],
-              if (obra.puedeVerGastos) ...[
-                const SizedBox(height: 14),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: LinearProgressIndicator(
-                    value: obra.porcentajeEjercido,
-                    minHeight: 7,
-                    backgroundColor: AppColors.background,
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(AppColors.primary),
-                  ),
-                ),
-                const SizedBox(height: 10),
+    final meta = _estatusMeta(obra.estatus);
+    final progressColor = obra.porcentajeEjercido >= 0.95
+        ? AppColors.error
+        : obra.porcentajeEjercido >= 0.80
+            ? const Color(0xFFD97706)
+            : AppColors.primary;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: AppColors.surface,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFEAEAEF)),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x09000000),
+            blurRadius: 12,
+            offset: Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                // Cabecera: ícono + nombre/cliente + badge estatus
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      'Ejercido: ${formatMoney(obra.totalGastado)} ($pct%)',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: AppColors.textPrimary,
+                    Container(
+                      width: 42,
+                      height: 42,
+                      decoration: BoxDecoration(
+                        color: meta.bgColor,
+                        borderRadius: BorderRadius.circular(13),
+                      ),
+                      child: Icon(
+                        meta.icon,
+                        size: 21,
+                        color: meta.fgColor,
                       ),
                     ),
-                    Text(
-                      '${obra.totalGastos} gastos',
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: AppColors.textSecondary,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            obra.nombre,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              fontWeight: FontWeight.w700,
+                              color: AppColors.textPrimary,
+                              letterSpacing: -0.3,
+                              height: 1.2,
+                            ),
+                          ),
+                          if (obra.cliente != null &&
+                              obra.cliente!.trim().isNotEmpty) ...[
+                            const SizedBox(height: 3),
+                            Text(
+                              obra.cliente!,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                color: AppColors.textSecondary,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 9,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: meta.bgColor,
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Container(
+                            width: 6,
+                            height: 6,
+                            decoration: BoxDecoration(
+                              color: meta.fgColor,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            meta.label,
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: meta.fgColor,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
                 ),
-              ] else ...[
-                const SizedBox(height: 10),
-                const Text(
-                  'Toca para ver tareas y subir evidencias',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
+
+                // Metadatos: código y ubicación
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3.5,
+                      ),
+                      decoration: BoxDecoration(
+                        color: AppColors.background,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        obra.codigoObra,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: AppColors.textPrimary,
+                          letterSpacing: 0.2,
+                        ),
+                      ),
+                    ),
+                    if (obra.direccion != null &&
+                        obra.direccion!.trim().isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      const Icon(
+                        Icons.location_on_outlined,
+                        size: 13.5,
+                        color: AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 3),
+                      Expanded(
+                        child: Text(
+                          obra.direccion!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            color: AppColors.textSecondary,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+
+                // Bloque financiero
+                if (obra.puedeVerGastos) ...[
+                  const SizedBox(height: 14),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: AppColors.background,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Column(
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Ejercido',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  formatMoney(obra.totalGastado),
+                                  style: const TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: AppColors.textPrimary,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              children: [
+                                const Text(
+                                  'Disponible',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: AppColors.textSecondary,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                const SizedBox(height: 1),
+                                Text(
+                                  formatMoney(obra.disponible),
+                                  style: TextStyle(
+                                    fontSize: 14,
+                                    fontWeight: FontWeight.w700,
+                                    color: obra.disponible < 0
+                                        ? AppColors.error
+                                        : AppColors.textPrimary,
+                                    letterSpacing: -0.2,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(6),
+                                child: LinearProgressIndicator(
+                                  value: obra.porcentajeEjercido,
+                                  minHeight: 7,
+                                  backgroundColor: const Color(0xFFE0E0E8),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    progressColor,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Text(
+                              '$pct%',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: progressColor,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
                   ),
+                ],
+
+                // Pie: resumen de acciones / permisos + chevron
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    if (obra.puedeVerGastos) ...[
+                      const Icon(
+                        Icons.receipt_long_outlined,
+                        size: 14.5,
+                        color: AppColors.iconSubtle,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        obra.totalGastos == 1
+                            ? '1 gasto'
+                            : '${obra.totalGastos} gastos',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    ] else
+                      const Text(
+                        'Tareas y evidencias',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                    const Spacer(),
+                    if (obra.puedeSubirImagenes)
+                      const _MiniPermIcon(
+                        icon: Icons.photo_camera_outlined,
+                        tooltip: 'Evidencias',
+                      ),
+                    if (obra.puedeVerPlanos)
+                      const _MiniPermIcon(
+                        icon: Icons.architecture_outlined,
+                        tooltip: 'Planos',
+                      ),
+                    if (obra.puedeVerReportes)
+                      const _MiniPermIcon(
+                        icon: Icons.bar_chart_rounded,
+                        tooltip: 'Reportes',
+                      ),
+                    const SizedBox(width: 6),
+                    const Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: AppColors.textSecondary,
+                    ),
+                  ],
                 ),
               ],
-            ],
+            ),
           ),
         ),
       ),
     );
+  }
+}
+
+class _MiniPermIcon extends StatelessWidget {
+  const _MiniPermIcon({required this.icon, required this.tooltip});
+
+  final IconData icon;
+  final String tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(left: 6),
+      child: Tooltip(
+        message: tooltip,
+        child: Container(
+          padding: const EdgeInsets.all(5),
+          decoration: BoxDecoration(
+            color: AppColors.background,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(
+            icon,
+            size: 14,
+            color: AppColors.iconMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _EstatusMeta {
+  const _EstatusMeta({
+    required this.label,
+    required this.fgColor,
+    required this.bgColor,
+    required this.icon,
+  });
+
+  final String label;
+  final Color fgColor;
+  final Color bgColor;
+  final IconData icon;
+}
+
+_EstatusMeta _estatusMeta(String raw) {
+  switch (raw.toLowerCase()) {
+    case 'en_proceso':
+      return const _EstatusMeta(
+        label: 'En proceso',
+        fgColor: Color(0xFF067647),
+        bgColor: Color(0xFFECFDF3),
+        icon: Icons.construction_rounded,
+      );
+    case 'finalizada':
+    case 'completada':
+      return const _EstatusMeta(
+        label: 'Finalizada',
+        fgColor: Color(0xFF1D4ED8),
+        bgColor: Color(0xFFEFF6FF),
+        icon: Icons.verified_outlined,
+      );
+    case 'pausada':
+    case 'suspendida':
+      return const _EstatusMeta(
+        label: 'Pausada',
+        fgColor: Color(0xFFB45309),
+        bgColor: Color(0xFFFFFBEB),
+        icon: Icons.pause_circle_outline_rounded,
+      );
+    case 'planificacion':
+    default:
+      return const _EstatusMeta(
+        label: 'Planificación',
+        fgColor: Color(0xFF475467),
+        bgColor: Color(0xFFF2F4F7),
+        icon: Icons.apartment_rounded,
+      );
   }
 }
