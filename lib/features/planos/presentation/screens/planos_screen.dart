@@ -2,16 +2,22 @@ import 'dart:io';
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
+import 'package:image_picker/image_picker.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../../../../core/config/api_config.dart';
 import '../../../../core/security/session_manager.dart';
 import '../../../../core/storage/offline_cache.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../core/utils/report_downloader.dart';
 import '../../../obras/models/obra_model.dart';
 import '../../data/planos_repository.dart';
 import '../../models/plano_model.dart';
+
+const MethodChannel _planosFilesChannel =
+    MethodChannel('com.controlobras.gestor_gastos_obras/files');
 
 class PlanosScreen extends StatefulWidget {
   const PlanosScreen({super.key, required this.obra});
@@ -144,14 +150,65 @@ class _PlanosScreenState extends State<PlanosScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
-      builder: (_) => _PlanoDetailSheet(plano: plano),
+      builder: (_) => _PlanoDetailSheet(
+        plano: plano,
+        localPath: _planosLocales[plano.id],
+        onDownloadAndOpen: () async {
+          if (_planosLocales[plano.id] == null) {
+            await _descargarPlano(plano);
+          }
+          final path = _planosLocales[plano.id];
+          if (path != null && mounted) {
+            final mime = plano.isImage ? 'image/*' : 'application/pdf';
+            await abrirArchivoExterno(
+              context,
+              filePath: path,
+              mimeType: mime,
+            );
+          }
+        },
+      ),
     );
+  }
+
+  Future<void> _abrirSubirPlano() async {
+    final uploaded = await showModalBottomSheet<PlanoModel>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: AppColors.surface,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (_) => _SubirPlanoSheet(
+        obraId: widget.obra.id,
+        defaultEspecialidad: _selectedEspecialidad == 'todos'
+            ? 'arquitectonico'
+            : _selectedEspecialidad,
+        repository: _repository,
+      ),
+    );
+    if (uploaded == null || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text('Plano "${uploaded.titulo}" subido correctamente.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+    await _cargarPlanos();
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: AppColors.background,
+      floatingActionButton: FloatingActionButton(
+        onPressed: _abrirSubirPlano,
+        tooltip: 'Subir plano',
+        backgroundColor: AppColors.primary,
+        foregroundColor: AppColors.textOnPrimary,
+        shape: const CircleBorder(),
+        child: const Icon(Icons.add_rounded, size: 28),
+      ),
       appBar: AppBar(
         backgroundColor: AppColors.surface,
         surfaceTintColor: Colors.transparent,
@@ -507,9 +564,15 @@ class _PlanoCard extends StatelessWidget {
 }
 
 class _PlanoDetailSheet extends StatelessWidget {
-  const _PlanoDetailSheet({required this.plano});
+  const _PlanoDetailSheet({
+    required this.plano,
+    this.localPath,
+    this.onDownloadAndOpen,
+  });
 
   final PlanoModel plano;
+  final String? localPath;
+  final Future<void> Function()? onDownloadAndOpen;
 
   @override
   Widget build(BuildContext context) {
@@ -682,6 +745,349 @@ class _PlanoDetailSheet extends StatelessWidget {
               ),
             ),
           ],
+          if (onDownloadAndOpen != null) ...[
+            const SizedBox(height: 16),
+            SizedBox(
+              width: double.infinity,
+              child: ElevatedButton.icon(
+                onPressed: () {
+                  Navigator.of(context).pop();
+                  onDownloadAndOpen!();
+                },
+                icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                label: Text(
+                  localPath != null
+                      ? 'Abrir plano con lector'
+                      : 'Descargar y abrir plano',
+                ),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _SubirPlanoSheet extends StatefulWidget {
+  const _SubirPlanoSheet({
+    required this.obraId,
+    required this.defaultEspecialidad,
+    required this.repository,
+  });
+
+  final String obraId;
+  final String defaultEspecialidad;
+  final PlanosRepository repository;
+
+  @override
+  State<_SubirPlanoSheet> createState() => _SubirPlanoSheetState();
+}
+
+class _SubirPlanoSheetState extends State<_SubirPlanoSheet> {
+  final _tituloCtrl = TextEditingController();
+  final _codigoCtrl = TextEditingController();
+  final _versionCtrl = TextEditingController(text: 'v1.0');
+  final _notasCtrl = TextEditingController();
+  final ImagePicker _picker = ImagePicker();
+
+  late String _especialidad;
+  File? _selectedFile;
+  String? _selectedFileName;
+  bool _picking = false;
+  bool _saving = false;
+  String? _error;
+
+  static const _especialidades = <(String, String)>[
+    ('arquitectonico', 'Arquitectónico'),
+    ('estructural', 'Estructural'),
+    ('hidrosanitario', 'Hidrosanitario'),
+    ('electrico', 'Eléctrico'),
+  ];
+
+  @override
+  void initState() {
+    super.initState();
+    _especialidad = widget.defaultEspecialidad;
+  }
+
+  @override
+  void dispose() {
+    _tituloCtrl.dispose();
+    _codigoCtrl.dispose();
+    _versionCtrl.dispose();
+    _notasCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickDocumento() async {
+    if (_picking) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final result =
+          await _planosFilesChannel.invokeMapMethod<String, dynamic>('pickFile');
+      if (result == null || !mounted) return;
+      final path = result['path']?.toString();
+      final name = result['name']?.toString();
+      if (path != null && path.isNotEmpty) {
+        setState(() {
+          _selectedFile = File(path);
+          _selectedFileName = name ?? path.split(Platform.pathSeparator).last;
+          if (_tituloCtrl.text.trim().isEmpty && _selectedFileName != null) {
+            final noExt = _selectedFileName!.replaceAll(RegExp(r'\.[^.]+$'), '');
+            _tituloCtrl.text = noExt;
+          }
+        });
+      }
+    } on PlatformException catch (e) {
+      if (mounted) {
+        setState(
+          () => _error = e.message ?? 'No se pudo seleccionar el archivo.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _pickImagen(ImageSource source) async {
+    if (_picking) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final img = await _picker.pickImage(source: source, imageQuality: 90);
+      if (img == null || !mounted) return;
+      setState(() {
+        _selectedFile = File(img.path);
+        _selectedFileName = img.name;
+      });
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
+  Future<void> _subir() async {
+    final titulo = _tituloCtrl.text.trim();
+    if (_selectedFile == null || _selectedFileName == null) {
+      setState(() => _error = 'Selecciona un archivo PDF o imagen de plano.');
+      return;
+    }
+    if (titulo.isEmpty) {
+      setState(() => _error = 'Ingresa un título para el plano.');
+      return;
+    }
+
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final saved = await widget.repository.subirPlano(
+        obraId: widget.obraId,
+        file: _selectedFile!,
+        fileName: _selectedFileName!,
+        titulo: titulo,
+        especialidad: _especialidad,
+        codigoPlano: _codigoCtrl.text,
+        version: _versionCtrl.text,
+        notasCambios: _notasCtrl.text,
+      );
+      if (!mounted) return;
+      Navigator.of(context).pop(saved);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottom = MediaQuery.viewInsetsOf(context).bottom;
+    return SingleChildScrollView(
+      padding: EdgeInsets.fromLTRB(20, 14, 20, bottom + 24),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: AppColors.inputBorder,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          const Text(
+            'Subir plano',
+            style: TextStyle(
+              fontSize: 20,
+              fontWeight: FontWeight.w700,
+              color: AppColors.textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 14),
+          // Selector de archivo / imagen
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: AppColors.background,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFE0E0E8)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (_selectedFileName != null) ...[
+                  Row(
+                    children: [
+                      const Icon(
+                        Icons.insert_drive_file_rounded,
+                        size: 18,
+                        color: AppColors.primary,
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _selectedFileName!,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: AppColors.textPrimary,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded, size: 18),
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () => setState(() {
+                          _selectedFile = null;
+                          _selectedFileName = null;
+                        }),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                ],
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _picking ? null : _pickDocumento,
+                        icon: const Icon(Icons.upload_file_rounded, size: 17),
+                        label: const Text(
+                          'PDF / Doc',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _picking
+                            ? null
+                            : () => _pickImagen(ImageSource.gallery),
+                        icon: const Icon(Icons.photo_outlined, size: 17),
+                        label: const Text(
+                          'Imagen',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.outlined(
+                      tooltip: 'Tomar foto',
+                      onPressed: _picking
+                          ? null
+                          : () => _pickImagen(ImageSource.camera),
+                      icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _tituloCtrl,
+            decoration: const InputDecoration(
+              labelText: 'Título del plano',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          const SizedBox(height: 12),
+          DropdownButtonFormField<String>(
+            initialValue: _especialidad,
+            decoration: const InputDecoration(
+              labelText: 'Especialidad',
+              border: OutlineInputBorder(),
+            ),
+            items: [
+              for (final (value, label) in _especialidades)
+                DropdownMenuItem(value: value, child: Text(label)),
+            ],
+            onChanged: (v) {
+              if (v != null) setState(() => _especialidad = v);
+            },
+          ),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _codigoCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Código (opcional)',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: TextField(
+                  controller: _versionCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Versión',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _notasCtrl,
+            maxLines: 2,
+            decoration: const InputDecoration(
+              labelText: 'Notas de cambios (opcional)',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          if (_error != null) ...[
+            const SizedBox(height: 10),
+            Text(_error!, style: const TextStyle(color: AppColors.error)),
+          ],
+          const SizedBox(height: 18),
+          ElevatedButton(
+            onPressed: _saving ? null : _subir,
+            child: _saving
+                ? const CupertinoActivityIndicator(
+                    color: AppColors.textOnPrimary,
+                  )
+                : const Text('Subir plano'),
+          ),
         ],
       ),
     );
