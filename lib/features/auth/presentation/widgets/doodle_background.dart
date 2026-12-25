@@ -19,11 +19,44 @@ class DoodleBackground extends StatelessWidget {
   Widget build(BuildContext context) {
     return ColoredBox(
       color: AppColors.loginBackdrop,
-      child: CustomPaint(
-        painter: _ConstructionDoodlePainter(
-          logoVerticalAlignment: logoVerticalAlignment,
-        ),
-        child: const SizedBox.expand(),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final logoSize = (constraints.maxWidth * 0.24).clamp(84.0, 112.0);
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              CustomPaint(
+                painter: _ConstructionDoodlePainter(
+                  logoVerticalAlignment: logoVerticalAlignment,
+                ),
+                child: const SizedBox.expand(),
+              ),
+              Positioned(
+                left: (constraints.maxWidth - logoSize) / 2,
+                top: constraints.maxHeight * logoVerticalAlignment - logoSize / 2,
+                child: Container(
+                  width: logoSize,
+                  height: logoSize,
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(logoSize * 0.24),
+                    boxShadow: const [
+                      BoxShadow(
+                        color: Color(0x40000000),
+                        blurRadius: 20,
+                        offset: Offset(0, 8),
+                      ),
+                    ],
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: Image.asset(
+                    'assets/images/app_logo.png',
+                    fit: BoxFit.cover,
+                  ),
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -120,13 +153,7 @@ class _ConstructionDoodlePainter extends CustomPainter {
     );
     _drawEditBox(canvas, Offset(w * 0.90, h * 0.545), 22, stroke);
 
-    // --- Isotipo central: cubo 3D con edificio y compás ---
-    final logoSize = (w * 0.23).clamp(78.0, 108.0);
-    _drawCenterCubeLogo(
-      canvas,
-      Offset(w * 0.495, h * logoVerticalAlignment),
-      logoSize,
-    );
+    // El nuevo logo principal se renderiza como imagen en DoodleBackground.
   }
 
   void _drawBlueprint(

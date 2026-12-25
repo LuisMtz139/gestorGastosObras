@@ -1,5 +1,4 @@
 import 'package:flutter/cupertino.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_colors.dart';
@@ -35,9 +34,6 @@ class _LoginBottomSheetState extends State<LoginBottomSheet> {
   final FocusNode _emailFocus = FocusNode();
   final FocusNode _passwordFocus = FocusNode();
 
-  late final TapGestureRecognizer _termsRecognizer;
-  late final TapGestureRecognizer _privacyRecognizer;
-
   bool _obscurePassword = true;
 
   @override
@@ -45,10 +41,6 @@ class _LoginBottomSheetState extends State<LoginBottomSheet> {
     super.initState();
     _emailFocus.addListener(_onFocusChanged);
     _passwordFocus.addListener(_onFocusChanged);
-    _termsRecognizer = TapGestureRecognizer()
-      ..onTap = () => widget.onTapTerms?.call();
-    _privacyRecognizer = TapGestureRecognizer()
-      ..onTap = () => widget.onTapPrivacy?.call();
   }
 
   void _onFocusChanged() {
@@ -63,8 +55,6 @@ class _LoginBottomSheetState extends State<LoginBottomSheet> {
     _passwordFocus
       ..removeListener(_onFocusChanged)
       ..dispose();
-    _termsRecognizer.dispose();
-    _privacyRecognizer.dispose();
     super.dispose();
   }
 
@@ -152,7 +142,7 @@ class _LoginBottomSheetState extends State<LoginBottomSheet> {
             _StackedInputCard(
               focusNode: _emailFocus,
               label: 'Correo o celular',
-              hintText: 'ejemplo@empresa.com o 9617288550',
+              hintText: 'Ingresa tu correo o número',
               leadingIcon: Icons.person_outline_rounded,
               controller: widget.emailController,
               keyboardType: TextInputType.emailAddress,
@@ -239,42 +229,7 @@ class _LoginBottomSheetState extends State<LoginBottomSheet> {
               ),
             ),
 
-            const SizedBox(height: 20),
-
-            // Pie legal con enlaces subrayados
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Text.rich(
-                TextSpan(
-                  style: const TextStyle(
-                    fontSize: 12.5,
-                    color: AppColors.textSecondary,
-                    height: 1.45,
-                  ),
-                  children: [
-                    const TextSpan(text: 'Al continuar, aceptas los '),
-                    TextSpan(
-                      text: 'Términos y\nCondiciones',
-                      recognizer: _termsRecognizer,
-                      style: const TextStyle(
-                        decoration: TextDecoration.underline,
-                        decorationColor: AppColors.textSecondary,
-                      ),
-                    ),
-                    const TextSpan(text: ' y la '),
-                    TextSpan(
-                      text: 'Política de Privacidad',
-                      recognizer: _privacyRecognizer,
-                      style: const TextStyle(
-                        decoration: TextDecoration.underline,
-                        decorationColor: AppColors.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-                textAlign: TextAlign.center,
-              ),
-            ),
+            const SizedBox(height: 8),
           ],
         ),
       ),
